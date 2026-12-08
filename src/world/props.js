@@ -7,6 +7,7 @@ import { makeCarMaterial, PROP_PBR, LID_COLOURS } from './carMaterials.js';
 import { Q } from '../core/quality.js';
 import { makeSignAtlas, SIGN_COLS, SIGN_ROWS } from './signFaces.js';
 import { PROC, PARAM_TYPES } from './signalModels.js';
+import { makeNameMaterial } from './streetNames.js';
 
 // view distance per LOD, per type (index = meta.types)
 const DIST = {
@@ -14,6 +15,8 @@ const DIST = {
   bench: [40, 160], bollard: [30, 120], bin: [30, 120],
   tl_veh: [70, 450], tl_arm: [90, 600], tl_ped: [50, 300], tl_box: [40, 160], sign: [45, 300], sign_wall: [45, 250],
   bus_pole: [45, 300], bus_shelter: [60, 400], bus_shelter_ad: [60, 400],
+  bus_totem: [45, 300], bus_shelter_grey: [60, 400], bus_shelter_grey_ad: [60, 400],
+  street_name: [40, 130], street_name_v: [40, 130], street_name_c: [40, 130], name_post: [40, 160],
 };
 
 export const propUniforms = { uTime: { value: 0 } };
@@ -129,7 +132,7 @@ export class Props {
       g.setAttribute('aPbr', new THREE.BufferAttribute(a, 4));
       return g;
     }), false);
-    let lensMat = null, signMat = null, glassMat = null;
+    let lensMat = null, signMat = null, glassMat = null, nameMat = null;
     this.meshes = [];
     for (let t = 0; t < this.types.length; t++) {
       const row = [];
@@ -154,6 +157,7 @@ export class Props {
           if (m.lens) add(m.lens, lensMat ||= makeLensMaterial(), false, `prop_${this.types[t]}_lens_${lod}`);
           if (m.face) add(m.face, signMat ||= makeSignMaterial(), false, `prop_${this.types[t]}_face_${lod}`);
           if (m.glass) add(m.glass, glassMat ||= makeGlassMaterial(), false, `prop_${this.types[t]}_glass_${lod}`);
+          if (m.name) add(m.name, nameMat ||= makeNameMaterial(this.meta.streetNames || []), false, `prop_${this.types[t]}_name_${lod}`);
         } else {
           const node = gltf.scene.getObjectByName(`prop_${this.types[t]}_lod${lod}`);
           if (node) {

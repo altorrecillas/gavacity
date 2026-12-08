@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 # sign faces, in the order of the atlas drawn by src/world/signFaces.js
 FACES = ['R1', 'R2', 'S13', 'R101', 'R301_20', 'R301_30', 'R301_40', 'R301_50', 'R301_60', 'R301_80', 'R402', 'R400',
          'P15a', 'P4', 'R308', 'R307', 'S500', 'S15a', 'R305', 'R302', 'R100', 'P20', 'R303', 'R500',
-         'BUS_POLE', 'BUS_INFO', 'BUS_AD1', 'BUS_AD2', 'BUS_NAME']             # row 4: bus stops (busstops.py)
+         'BUS_POLE', 'BUS_INFO', 'BUS_AD1', 'BUS_AD2', 'BUS_NAME', 'BUS_TOTEM', 'BUS_TT']             # row 4: bus stops (busstops.py)
 FI = {f: i for i, f in enumerate(FACES)}
 ALIAS = {'ES:R1': 'R1', 'ES:R2': 'R2', 'ES:S13': 'S13', 'ES:R101': 'R101', 'ES:R402': 'R402', 'ES:R400a': 'R400',
          'ES:R400b': 'R400', 'ES:R400c': 'R400', 'ES:R400d': 'R400', 'ES:R400e': 'R400', 'ES:R400': 'R400',

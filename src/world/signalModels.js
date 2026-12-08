@@ -11,8 +11,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FACES } from './signFaces.js';
+import { PLATE } from './streetNames.js';
 
-export const PARAM_TYPES = new Set(['tl_veh', 'tl_arm', 'tl_ped', 'tl_box', 'sign', 'sign_wall', 'bus_pole', 'bus_shelter', 'bus_shelter_ad']);
+export const PARAM_TYPES = new Set(['tl_veh', 'tl_arm', 'tl_ped', 'tl_box', 'sign', 'sign_wall', 'bus_pole', 'bus_shelter', 'bus_shelter_ad',
+  'bus_totem', 'bus_shelter_grey', 'bus_shelter_grey_ad', 'street_name', 'street_name_v', 'street_name_c']);
 const F = Object.fromEntries(FACES.map((f, i) => [f, i]));
 
 const M4 = () => new THREE.Matrix4();
@@ -98,19 +100,27 @@ function panes(list) {
   }));
 }
 
+function namePlate(W, H) {
+  const Y = 2.75;
+  const g = at(new THREE.PlaneGeometry(W, H), 0, Y, 0.0125);
+  return { body: [{ geo: at(box(W + 0.012, H + 0.012, 0.012), 0, Y, 0.006), pbr: 'name_plate' }], lens: null, face: null, name: g };
+}
+
 // AMB bus shelter (Street View, Gavà: Colomeres, Av. Europa, La Murtra): 4 m long, grey steel posts, a thin flat
 // roof overhanging the kerb with a yellow fascia all round, a glass back wall with rails, the network map behind
 // the glass, yellow seats, a name plate on the roof; some carry a lit advertising panel at one end (ad).
 // Origin: centre of the footprint on the sidewalk; the open front faces +z (the road).
-function shelter(lod, ad) {
+// grey: Viladecans / Castelldefels (Av. de la Constitució): the same frame all grey, steel seats.
+function shelter(lod, ad, grey = false) {
+  const trim = grey ? 'shelter' : 'amb_yellow';
   const L = 4.0, x0 = -L / 2, x1 = L / 2, zb = -0.7, zf = 0.35, H = 2.45;
   const P = [], post = (x, z) => P.push({ geo: at(box(0.07, H, 0.07), x, H / 2, z), pbr: 'shelter' });
   post(x0 + 0.1, zb); post(x1 - 0.1, zb); post(x0 + 0.1, zf); post(x1 - 0.1, zf);
   P.push({ geo: at(box(L + 0.2, 0.06, 1.75), 0, H + 0.03, 0), pbr: 'shelter' },
-    { geo: at(box(L + 0.26, 0.14, 0.03), 0, H + 0.04, 0.89), pbr: 'amb_yellow' });
-  if (!lod) P.push({ geo: at(box(L + 0.26, 0.14, 0.03), 0, H + 0.04, -0.89), pbr: 'amb_yellow' },
-    { geo: at(box(0.03, 0.14, 1.75), x0 - 0.115, H + 0.04, 0), pbr: 'amb_yellow' },
-    { geo: at(box(0.03, 0.14, 1.75), x1 + 0.115, H + 0.04, 0), pbr: 'amb_yellow' });
+    { geo: at(box(L + 0.26, 0.14, 0.03), 0, H + 0.04, 0.89), pbr: trim });
+  if (!lod) P.push({ geo: at(box(L + 0.26, 0.14, 0.03), 0, H + 0.04, -0.89), pbr: trim },
+    { geo: at(box(0.03, 0.14, 1.75), x0 - 0.115, H + 0.04, 0), pbr: trim },
+    { geo: at(box(0.03, 0.14, 1.75), x1 + 0.115, H + 0.04, 0), pbr: trim });
   // back wall rails, the map's frame, the roof plate on two legs
   for (const y of lod ? [0.12] : [0.12, 0.95, 2.36]) P.push({ geo: at(box(L - 0.2, 0.05, 0.04), 0, y, zb), pbr: 'shelter' });
   P.push({ geo: at(box(1.38, 0.93, 0.05), 0.8, 1.6, zb + 0.045), pbr: 'shelter' },
@@ -122,8 +132,8 @@ function shelter(lod, ad) {
     for (const x of [-1.85, 0.35]) P.push({ geo: at(box(0.05, 0.38, 0.05), x, 0.19, zb + 0.22), pbr: 'shelter' });
     for (let i = 0; i < 4; i++) {
       const x = -1.6 + i * 0.56;
-      P.push({ geo: at(box(0.44, 0.04, 0.36), x, 0.44, zb + 0.24), pbr: 'amb_yellow' },
-        { geo: at(box(0.44, 0.34, 0.03), x, 0.65, zb + 0.07, -0.12, 0, 0), pbr: 'amb_yellow' });
+      P.push({ geo: at(box(0.44, 0.04, 0.36), x, 0.44, zb + 0.24), pbr: trim },
+        { geo: at(box(0.44, 0.34, 0.03), x, 0.65, zb + 0.07, -0.12, 0, 0), pbr: trim });
     }
   }
   const glass = [[L - 0.3, 2.2, 0, 1.25, zb, 0]];
@@ -176,6 +186,31 @@ export const PROC = {
   }),
   bus_shelter: (lod) => shelter(lod, false),
   bus_shelter_ad: (lod) => shelter(lod, true),
+  bus_shelter_grey: (lod) => shelter(lod, false, true),
+  bus_shelter_grey_ad: (lod) => shelter(lod, true, true),
+  // AMB totem: a 2.7 m dark box column, its broad faces along the kerb, a bright steel strip down the road side,
+  // a small solar panel tilted on top; pictogram + display above the timetable on both faces
+  bus_totem: (lod) => ({
+    body: [{ geo: at(box(0.11, 2.62, 0.3), 0, 1.31, 0), pbr: 'darkmetal' },
+      ...(lod ? [] : [{ geo: at(box(0.115, 2.5, 0.035), 0, 1.27, 0.14), pbr: 'galv' },
+        { geo: at(box(0.04, 0.1, 0.04), 0, 2.67, 0), pbr: 'darkmetal' },
+        { geo: at(box(0.42, 0.025, 0.34), 0, 2.74, 0, 0, 0, 0.35), pbr: 'tlblack' }])],
+    lens: null,
+    face: faces([[0.28, 1.05, 0.0555, 1.98, -0.01, Math.PI / 2, F.BUS_TOTEM], [0.28, 1.05, -0.0555, 1.98, -0.01, -Math.PI / 2, F.BUS_TOTEM],
+      [0.28, 0.75, 0.0555, 1.0, -0.01, Math.PI / 2, F.BUS_TT], [0.28, 0.75, -0.0555, 1.0, -0.01, -Math.PI / 2, F.BUS_TT]]),
+  }),
+  // street-name plates on a facade or garden wall (tools/mapbuild/streetnames.py): origin on the wall surface, the
+  // plate's centre 2.75 m up (dy moves it for garden walls and posts), its face toward the street (+z); the
+  // lettering is the name atlas (src/world/streetNames.js), picked by instanceColor.r. One shape per town style.
+  street_name: () => namePlate(...PLATE[0]),
+  street_name_v: () => namePlate(...PLATE[1]),
+  street_name_c: () => namePlate(...PLATE[2]),
+  // the post a plate stands on at an open corner (Viladecans, Castelldefels); the plates come as their own props
+  name_post: (lod) => ({
+    body: [{ geo: at(cyl(0.03, 0.03, 2.55, lod ? 5 : 8), 0, 1.275, 0), pbr: 'galv' },
+      ...(lod ? [] : [{ geo: at(cyl(0.034, 0.034, 0.03, 8), 0, 2.565, 0), pbr: 'galv' }])],
+    lens: null, face: null,
+  }),
   sign_wall: (lod) => ({
     body: lod ? [{ geo: at(box(0.03, 0.04, 0.12), 0, 2.6, -0.42), pbr: 'galv' }]
       : [{ geo: at(box(0.03, 0.04, 0.14), 0, 2.85, -0.42), pbr: 'galv' }, { geo: at(box(0.03, 0.04, 0.14), 0, 2.35, -0.42), pbr: 'galv' }],

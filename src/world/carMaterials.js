@@ -73,6 +73,7 @@ export const PROP_PBR = {
   cabinet: [0x9b9d99, 0, 0.62, 0.15, 0],     // signal controller cabinet
   shelter: [0x7b8083, 0, 0.42, 0.55, 0],     // AMB bus shelter frame (grey steel)
   amb_yellow: [0xe9ae06, 0, 0.42, 0.0, 0],   // AMB shelter fascia and seats
+  name_plate: [0xe8e6e0, 0, 0.4, 0.0, 0],    // street-name plate rim and edges (enamelled)
 };
 // container lids: rest (grey), organic (brown), packaging (yellow), paper (blue), glass (green)
 export const LID_COLOURS = [0x5b6064, 0x6b4a2e, 0xd8b01e, 0x1f4f9c, 0x2e7d3a];

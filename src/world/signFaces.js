@@ -9,7 +9,7 @@ import * as THREE from 'three';
 export const SIGN_COLS = 8, SIGN_ROWS = 4, CELL = 256;
 export const FACES = ['R1', 'R2', 'S13', 'R101', 'R301_20', 'R301_30', 'R301_40', 'R301_50', 'R301_60', 'R301_80', 'R402',
   'R400', 'P15a', 'P4', 'R308', 'R307', 'S500', 'S15a', 'R305', 'R302', 'R100', 'P20', 'R303', 'R500',
-  'BUS_POLE', 'BUS_INFO', 'BUS_AD1', 'BUS_AD2', 'BUS_NAME'];
+  'BUS_POLE', 'BUS_INFO', 'BUS_AD1', 'BUS_AD2', 'BUS_NAME', 'BUS_TOTEM', 'BUS_TT'];
 
 const RED = '#c8102e', BLUE = '#1f4e9e', WHITE = '#f4f4f0', BLACK = '#161616', GREY = '#8a8d90';
 const PX = CELL / 0.75;          // pixels per metre
@@ -218,6 +218,25 @@ Object.assign(DRAW, {
     busIcon(g, W * 0.03 + H * 0.4, H * 0.5, H * 0.62, '#e9e9e4');
     g.fillStyle = YEL; g.fillRect(W * 0.3, H * 0.1, W * 0.67, H * 0.3);
     bars(g, W * 0.3, H * 0.55, W * 0.6, H * 0.18, 2, '#3a3c3e', 13);
+  }),
+  // AMB totem (Street View: Av. Ballester, Riera de Sant Llorenç): a dark column, the bus pictogram on top over the
+  // yellow line chips, the LED next-bus display, an "i" at the foot; below it the timetable behind glass
+  BUS_TOTEM: fitted(0.28, 1.05, (g, W, H) => {
+    g.fillStyle = DARK; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#f1f1ec'; g.beginPath(); g.roundRect(W * 0.12, H * 0.03, W * 0.76, W * 0.76, 8); g.fill();
+    busIcon(g, W / 2, H * 0.03 + W * 0.38, W * 0.6, DARK);
+    g.fillStyle = YEL; g.fillRect(W * 0.06, H * 0.24, W * 0.88, H * 0.2);
+    const chips = ['#c8102e', '#1f4e9e', '#c8102e', DARK, '#2e8b57', '#c8102e'];
+    chips.forEach((c, i) => { g.fillStyle = c; g.fillRect(W * (0.11 + (i % 3) * 0.27), H * (0.26 + Math.floor(i / 3) * 0.09), W * 0.24, H * 0.07); });
+    g.fillStyle = '#0a0b0c'; g.fillRect(W * 0.08, H * 0.5, W * 0.84, H * 0.2);
+    bars(g, W * 0.13, H * 0.53, W * 0.7, H * 0.045, 3, '#ff9a1f', 17);
+    g.strokeStyle = '#f1f1ec'; g.lineWidth = W * 0.04; g.beginPath(); g.arc(W / 2, H * 0.86, W * 0.16, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#f1f1ec'; g.fillRect(W * 0.475, H * 0.845, W * 0.05, H * 0.06); g.fillRect(W * 0.475, H * 0.815, W * 0.05, H * 0.015);
+  }),
+  BUS_TT: fitted(0.28, 0.75, (g, W, H) => {
+    g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#c8102e'; g.fillRect(0, 0, W, H * 0.09);
+    bars(g, W * 0.08, H * 0.12, W * 0.84, H * 0.05, 16, '#6a6d70', 19);
   }),
 });
 

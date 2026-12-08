@@ -51,6 +51,7 @@ export function detectTier(params) {
   } catch (e) { /* storage blocked: only the URL counts */ }
   const info = gpuInfo();
   Q.gpu = info ? info.name : '';
+  Q.maxTex = info ? info.maxTex : 4096;
   if (forced && TIERS[forced]) { Q.forced = true; return forced; }
   if (!info) return 'low';                             // no WebGL2: the game will not run well, if at all
   const g = info.name.toLowerCase();

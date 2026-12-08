@@ -59,7 +59,7 @@ Las marcas viales (`omarks`) se miden sobre la ortofoto de 10 cm del ICGC; sus t
 | ICGC — Ortofoto | Color del suelo y del asfalto calle a calle, especies de árbol, tejados | CC BY 4.0 |
 | ICGC — Ortofoto 10 cm (2020) | Marcas viales medidas: líneas, discontinuas, aparcamiento, flechas, símbolos, pintura amarilla y su desgaste | CC BY 4.0 |
 | © Instituto Geográfico Nacional — MDT05 / MDT25 | Relieve fuera de la zona LiDAR | CC BY 4.0 (scne.es) |
-| © OpenStreetMap contributors | Red viaria, nombres, usos del suelo, mobiliario | ODbL 1.0 |
+| © OpenStreetMap contributors | Red viaria, nombres (placas de calle en las esquinas), usos del suelo, mobiliario, semáforos, señales, paradas de bus | ODbL 1.0 |
 
 Las imágenes de Google Maps / Street View se han usado **solo como referencia visual** para comparar el resultado;
 ninguna imagen de Google se guarda ni se distribuye con el juego.

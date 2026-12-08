@@ -3,14 +3,17 @@ import { gradeInverse } from './grade.js';
 //
 // Every few frames the displayed image is resolved and shrunk on the GPU (two framebuffer blits) to 32 x 18 pixels
 // and read back; the log-average luminance of its lower 60 % (the street, not the sky: a photographer exposes for
-// the scene) is driven toward a target measured on Street View captures of Gavà (0.19 linear). The correction is
-// smoothed like eye adaptation, fast while the world is still loading.
+// the scene), with the camera curve of grade.js undone first (a camera meters the light, not its JPEG), is driven
+// toward a target calibrated on Street View captures of Gavà. The correction is smoothed like eye adaptation, fast
+// while the world is still loading.
 export class AutoExposure {
   constructor(renderer, opts = {}) {
     this.renderer = renderer;
     this.gl = renderer.getContext();
     this.w = 32; this.h = 18;
-    this.target = opts.target ?? 0.2;
+    // 0.21: with the camera curve (grade.js, which this meter sees through: ungrade below) the median ground / building
+    // luminance lands on Street View's (137 vs 137, 261 poses, 2026-12-08); 0.2 left it at 134
+    this.target = opts.target ?? 0.21;
     this.every = opts.every ?? 4;
     this.scale = 1.0;                 // multiplies the base exposure of the sky model
     this.min = 0.3; this.max = 3.0;

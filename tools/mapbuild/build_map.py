@@ -2775,7 +2775,9 @@ if want('cars'):
 
 PROP_TYPES = ['lamp_pole', 'lamp_rambla', 'lamp_wall', 'container', 'bench', 'bollard', 'bin',
               'tl_veh', 'tl_arm', 'tl_ped', 'tl_box', 'sign', 'sign_wall',    # tools/mapbuild/signals.py
-              'bus_pole', 'bus_shelter', 'bus_shelter_ad']                   # tools/mapbuild/busstops.py
+              'bus_pole', 'bus_shelter', 'bus_shelter_ad',                   # tools/mapbuild/busstops.py
+              'bus_totem', 'bus_shelter_grey', 'bus_shelter_grey_ad',
+              'street_name', 'street_name_v', 'street_name_c', 'name_post']   # tools/mapbuild/streetnames.py
 
 
 def step_props():
@@ -2989,6 +2991,10 @@ def step_props():
     out = [(x, z, hd, t, prm, 0.14 if t != 2 and sw.contains(Point(x, z)) else 0.0) for x, z, hd, t, prm in out]
     import busstops as bus_mod
     sigs += bus_mod.place(o, G, sw, asph, fdist, building_at, rng, log=log)
+    import streetnames as sn_mod
+    wp = os.path.join(OUT, 'walls.bin.gz')
+    plates, street_names = sn_mod.place(o, bpolys, btree, sw, asph, pack.load(wp) if os.path.exists(wp) else None, rng, log=log)
+    sigs += plates
     for x, z, hd, tn, prm, dy in sigs:
         out.append((x, z, hd, PROP_TYPES.index(tn), prm, dy if dy is not None else (0.14 if sw.contains(Point(x, z)) else 0.0)))
     out = np.array(out, np.float32).reshape(-1, 6)
@@ -3001,7 +3007,8 @@ def step_props():
     pack.write(os.path.join(OUT, 'props.bin.gz'), {'props': out.ravel(), 'chunkFirst': first, 'chunkCount': count},
                {'stride': 6, 'fields': ['x', 'z', 'heading', 'type', 'param', 'dy'], 'types': PROP_TYPES,
                 'chunk': {'size': CH, 'x0': geo.DET_X0, 'z0': geo.DET_Z0, 'nx': ncx, 'nz': ncz},
-                'source': 'street lamps from the AMB 1:1000 topographic map (CC BY 4.0) or street-type rules outside it; bin rows from ICGC LiDAR AMB 2022 (CC BY 4.0); benches, bollards, baskets, traffic signals, traffic signs and bus stops from OpenStreetMap (ODbL)', 'signFaces': sig_mod.FACES})
+                'source': 'street lamps from the AMB 1:1000 topographic map (CC BY 4.0) or street-type rules outside it; bin rows from ICGC LiDAR AMB 2022 (CC BY 4.0); benches, bollards, baskets, traffic signals, traffic signs and bus stops from OpenStreetMap (ODbL); street-name plates at the corners from OpenStreetMap names (ODbL) on Catastro facades and AMB 1:1000 walls', 'signFaces': sig_mod.FACES,
+                'streetNames': street_names})
     log('props written', len(out), os.path.getsize(os.path.join(OUT, 'props.bin.gz')))
 
 

@@ -29,7 +29,9 @@ export class Atmosphere {
     this.shadeTint = new THREE.Vector3(...(opts.shadeTint ?? [1, 1, 1]));
     this.skyScale = { value: new THREE.Vector3() };       // visible dome: stays a deep blue
     this.domeTint = new THREE.Vector3(...(opts.domeTint ?? [0.97, 1.0, 1.06]));
-    this.domeBright = opts.domeBright ?? 1.0;            // visible dome relative to the light it casts
+    // visible dome relative to the light it casts. 1.08: the camera curve's shoulder (grade.js) dims the sky a little;
+    // this brings it back to Street View's (154 183 213 vs 155 178 213, 261 poses, 2026-12-08)
+    this.domeBright = opts.domeBright ?? 1.08;
     this.skySat = { value: opts.skySat ?? 0.68 };
     this.skyHor = { value: new THREE.Vector3(...(opts.skyHor ?? [0.38, 0.32, 0.26])) };   // warm grey haze low down
     this.envSkyScale = { value: new THREE.Vector3() };    // the light it casts: white-balanced

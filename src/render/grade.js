@@ -15,8 +15,14 @@
 // sh:1/1/0.97,...) before any shader compiles; the defaults are the values measured against Street View.
 import * as THREE from 'three';
 
-// identity until measured (2026-12-08: an earlier calibration was made with a blind auto exposure and dropped)
-export const GRADE = { base: 'ACESFilmic', contrast: 1, pivot: 0.2, toe: 0, toeEnd: 0.4, shoulder: 0, shStart: 0.3, sat: 1, sh: [1, 1, 1], hi: [1, 1, 1] };
+// measured 2026-12-08 against Street View (261 poses, every 4th of the tour; scripts/lightsweep.py + gradefit.py), with
+// the auto exposure target 0.21 and the dome x1.08 (sky.js): ground / building luminance p10..p90
+// 63 98 137 167 190 vs SV 65 97 137 164 186 (|dlum| 2.0; the plain ACES look: 79 109 141 166 193, |dlum| 7.7: its
+// shadows were the problem, too light). Colour: the sunlit surfaces were slightly cool (chroma b 0.933 vs SV 0.922,
+// all 1044 tour poses); hi fixes them on every pose set. The shade (darkest 30 % of each frame, mostly material
+// colour) disagrees between sets: cool on the full tour (b 0.911 vs 0.887), right on the 261 subset (0.890 vs 0.892),
+// so sh is half of the full-tour fit. Identity: &grade=toe:0,shoulder:0,sh:1/1/1,hi:1/1/1
+export const GRADE = { base: 'ACESFilmic', contrast: 1, pivot: 0.2, toe: 0.6, toeEnd: 0.45, shoulder: 0.6, shStart: 0.3, sat: 1, sh: [1.015, 1, 0.97], hi: [1.03, 1, 0.97] };
 
 // the luminance curve of the shader below, in JS (display-linear luminance in, graded luminance out)
 export function gradeCurve(l, g = GRADE) {
