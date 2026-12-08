@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Gavá City</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/jsm/" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="loading">
+  <div class="logo">GAVÁ <span>CITY</span></div>
+  <div class="bar"><div id="loadbar"></div></div>
+  <div id="loadtext">Cargando…</div>
+</div>
+<div id="debug"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

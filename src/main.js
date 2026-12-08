@@ -1,0 +1,200 @@
+// GAVÁ CITY — entry point.
+import * as THREE from 'three';
+import { fetchGz, loadPack } from './core/gpack.js';
+import { Terrain } from './world/terrain.js';
+import { AutoExposure } from './render/exposure.js';
+import { installGrade, parseGrade } from './render/grade.js';
+import { Buildings } from './world/buildings.js';
+import { Atmosphere } from './world/sky.js';
+import { Water } from './world/water.js';
+import { Streets } from './world/streets.js';
+import { Trees, treeUniforms } from './world/trees.js';
+import { Cars } from './world/cars.js';
+import { Props } from './world/props.js';
+import { FlyCam } from './debug/flycam.js';
+import { TouchPad } from './debug/touchpad.js';
+import { facadeUniforms } from './world/buildingMaterials.js';
+import { SSAO, withSSAO } from './render/ssao.js';
+import { GroundDetail } from './world/groundDetail.js';
+import { Grass } from './world/grass.js';
+import { Q, setTier, detectTier, ResolutionGovernor } from './core/quality.js';
+
+const params = new URLSearchParams(location.search);
+// quality tier (core/quality.js): decided before the WebGL context, MSAA is fixed at its creation
+setTier(detectTier(params));
+console.info('quality', Q.tier, Q.gpu);
+// the sky env map gives a moderate, white-balanced diffuse fill (sky.js) but full-strength reflections on glossy
+// surfaces: glass and car paint keep mirroring the sky, rough ones (foliage, plaster) get no extra sheen
+THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
+  .replace('radiance += iblRadiance;', 'radiance += iblRadiance * mix(2.9, 1.0, smoothstep(0.3, 0.7, material.roughness));')
+  .replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );',
+    'clearcoatRadiance += 2.9 * getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );');
+const $ = (id) => document.getElementById(id);
+const setLoad = (p, t) => { $('loadbar').style.width = (p * 100).toFixed(1) + '%'; if (t) $('loadtext').textContent = t; };
+
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.msaa, powerPreference: 'high-performance', reversedDepthBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, params.has('pr') ? +params.get('pr') : Q.prCap));
+renderer.setSize(innerWidth, innerHeight);
+// camera response: base curve (&tm=agx|neutral, default ACES filmic) + the photographic grade (&grade=..., see grade.js)
+installGrade(renderer, { ...(params.has('tm') ? { base: { agx: 'AgX', neutral: 'Neutral', aces: 'ACESFilmic' }[params.get('tm')] } : {}), ...parseGrade(params.get('grade')) });
+renderer.toneMappingExposure = params.has('exp') ? +params.get('exp') : 0.5;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 30000);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+
+const texLoader = new THREE.TextureLoader();
+function loadTex(url, srgb = true) {
+  return new Promise((res, rej) => texLoader.load(url, (t) => {
+    t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true; res(t);
+  }, undefined, rej));
+}
+
+async function boot() {
+  setLoad(0.02, 'Cargando relieve de Gavà (IGN MDT05)…');
+  const tmeta = await (await fetch('assets/map/terrain.json')).json();
+  const [nearBuf, farBuf] = await Promise.all([fetchGz('assets/map/height_near.bin.gz'), fetchGz('assets/map/height_far.bin.gz')]);
+  setLoad(0.15, 'Cargando ortofoto (ICGC)…');
+  const [groundTex, farTex, splatTex] = await Promise.all([loadTex('assets/map/ground.webp'), loadTex('assets/map/far.webp'), loadTex('assets/map/splat.webp', false)]);
+  setLoad(0.3, 'Cargando edificios (Catastro)…');
+  const [bpack, vpack, spack] = await Promise.all([loadPack('assets/map/buildings.bin.gz'), loadPack('assets/map/vectors.bin.gz'), loadPack('assets/map/sidewalks.bin.gz')]);
+  const [tpack, cpack, ppack, wpack, mpack, opack] = await Promise.all([loadPack('assets/map/trees.bin.gz'), loadPack('assets/map/cars.bin.gz'), loadPack('assets/map/props.bin.gz'), loadPack('assets/map/walls.bin.gz'), loadPack('assets/map/marks.bin.gz').catch(() => null), loadPack('assets/map/omarks.bin.gz').catch(() => null)]);
+  // retaining-wall cells split on the wall line (tools/mapbuild retaining_feet); older builds have none
+  const feetArr = tmeta.feet ? new Float32Array(await fetchGz('assets/map/feet.bin.gz')) : null;
+  const terrain = new Terrain(tmeta, new Uint16Array(nearBuf), new Uint16Array(farBuf), feetArr);
+  terrain.build({ groundTex, groundInfo: [-3500, -4000, 7000, 8000], farTex, farInfo: [-12000, -12000, 24000, 24000] });
+  terrain.uniforms.splatMap.value = splatTex;
+  // near-field 10 cm orthophoto detail (fields, verges, tracks); &hi=0 turns it off
+  let groundDetail = null;
+  if (params.has('hi') ? params.get('hi') !== '0' : Q.hi) {
+    try {
+      groundDetail = new GroundDetail(renderer, await (await fetch('assets/map/ortho_hi/index.json')).json());
+      terrain.uniforms.hiMap.value = groundDetail.atlas; terrain.uniforms.hiSlots.value = groundDetail.slots; terrain.uniforms.hiOn.value = 1;
+    } catch (e) { console.warn('no near-field ortho detail', e); }
+  }
+  scene.add(terrain.group);
+  const atmoOpts = { shadowSize: Q.shadowSize, shadowRange: Q.shadowRange };
+  if (params.has('exp')) atmoOpts.exposure = +params.get('exp');
+  if (params.has('shade')) atmoOpts.shadeTint = params.get('shade').split(',').map(Number);
+  // calibration overrides: &atmo=turbidity:4,rayleigh:1,clouds:0,skyBright:0.3,wb:1.1/1/0.85 (vectors with /)
+  if (params.has('atmo')) for (const kv of params.get('atmo').split(',')) {
+    const [k, v] = kv.split(':'); atmoOpts[k] = v.includes('/') ? v.split('/').map(Number) : +v;
+  }
+  const atmo = new Atmosphere(renderer, scene, atmoOpts);
+  const autoExp = new AutoExposure(renderer, { enabled: params.get('ae') !== '0', target: params.has('aet') ? +params.get('aet') : undefined });
+  const water = new Water(terrain);
+  scene.add(water.mesh);
+  const buildings = new Buildings(bpack);
+  await buildings.init();
+  scene.add(buildings.group);
+  const streets = new Streets(terrain.near, spack, vpack, wpack, mpack, opack);
+  await streets.init();
+  scene.add(streets.group);
+  // grass and weeds near the camera (&grass=0 turns them off)
+  const grass = (params.has('grass') ? params.get('grass') !== '0' : Q.grass) ? new Grass(renderer, terrain) : null;
+  if (grass) scene.add(grass.mesh);
+  const trees = new Trees(tpack, terrain);
+  trees.build(renderer);
+  scene.add(trees.group);
+  const cars = new Cars(cpack, terrain);
+  await cars.load('assets/models/cars.glb');
+  scene.add(cars.group);
+  const props = new Props(ppack, terrain);
+  await props.load('assets/models/props.glb');
+  scene.add(props.group);
+
+  // ambient occlusion on the sky fill (render/ssao.js): every solid, opaque lit material reads it
+  const noAO = new Set([buildings.barsMat, streets.fenceMat, water.material, atmo.sky.material]);
+  const aoMats = new Set([buildings.facadeMat, buildings.roofMat, buildings.balcMat, streets.mat, streets.markMat, streets.wallMat, terrain.material]);
+  for (const g of [cars.group, props.group]) g.traverse((o) => {
+    const m = o.material;
+    if (o.isMesh && m && !Array.isArray(m) && m.isMeshStandardMaterial && !(m.alphaTest > 0) && !m.transparent) aoMats.add(m);
+  });
+  for (const m of aoMats) if (!noAO.has(m)) withSSAO(m);
+  const ssao = new SSAO(renderer, scene, camera, {
+    enabled: params.has('ao') ? params.get('ao') !== '0' : Q.ssao,
+    radius: params.has('aor') ? +params.get('aor') : undefined,
+    exclude: [trees.group],
+    excludeMaterials: [...noAO],
+  });
+  ssao.debug = params.has('aodbg');
+  // calibration harness (tools/review/scripts/calib.py): ?mask=sky paints the sky dome pure magenta
+  // and the trees pure green (leaves through their shader, trunks as an unlit green)
+  // foliage calibration: &leaf=tint r/g/b,shadow floor,sky fill,transmission
+  if (params.has('leaf')) {
+    const [t, sh, sk, tr] = params.get('leaf').split(',');
+    if (t) treeUniforms.uLeafTint.value.set(...t.split('/').map(Number));
+    if (sh) treeUniforms.uLeafShMin.value = +sh;
+    if (sk) treeUniforms.uLeafSky.value = +sk;
+    if (tr) treeUniforms.uLeafTr.value = +tr;
+  }
+  if (params.get('mask') === 'sky') {
+    atmo.sky.material.uniforms.skyMask.value = 1; atmo.sky.material.toneMapped = false; atmo.sky.material.needsUpdate = true;
+    treeUniforms.uMask.value = 1;
+    const green = new THREE.MeshBasicMaterial({ color: 0x00ff00, toneMapped: false, fog: false });
+    trees.group.traverse((o) => { if (o.isMesh && !(o.material.alphaTest > 0)) o.material = green; });
+  }
+
+  const fly = new FlyCam(camera, canvas, (x, z) => terrain.heightAt(x, z));   // never under eye height; G = walk
+  if (params.has('eye')) fly.setEye(+params.get('eye'));                         // eye height over the sidewalk, m
+  if (navigator.maxTouchPoints > 0) new TouchPad(fly, canvas);                   // phones/tablets: stick + drag to look
+  const cam = (params.get('cam') || '-1540,60,-1500,0.6,-0.25').split(',').map(Number);
+  if (cam[1] < 0) cam[1] = terrain.heightAt(cam[0], cam[2]) - cam[1];
+  fly.set(cam[0], cam[1], cam[2], cam[3], cam[4]);
+  if (params.has('fov')) { camera.fov = +params.get('fov'); camera.updateProjectionMatrix(); }   // vertical degrees
+  if (params.has('fdbg')) facadeUniforms.uDebug.value = +params.get('fdbg');
+  if (params.has('env')) scene.environmentIntensity = +params.get('env');
+  if (params.has('sun')) { const [e, a] = params.get('sun').split(',').map(Number); atmo.setSun(e, a); }
+  buildings.requestAll(camera.position.x, camera.position.z);
+  streets.requestAll(camera.position.x, camera.position.z);
+  buildings.onProgress = (n, t) => setLoad(0.3 + 0.7 * n / t, `Construyendo Gavà… ${n}/${t} manzanas`);
+
+  let hidden = false;
+  const clock = new THREE.Timer();
+  let frames = 0, acc = 0, fps = 0;
+  // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
+  const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
+  const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: Math.min(devicePixelRatio, Q.prCap), min: Q.prMin });
+  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor };
+  function frame() {
+    clock.update();
+    const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.1);
+    if (governor && hidden) governor.update(rawDt * 1000, performance.now());
+    const t = clock.getElapsed();
+    fly.update(dt);
+    terrain.update(camera);
+    if (groundDetail) groundDetail.update(camera.position.x, camera.position.z);
+    if (grass) grass.update(camera, t);
+    water.update(t);
+    trees.update(camera);
+    buildings.update(camera);
+    streets.update(camera);
+    cars.update(camera);
+    props.update(camera);
+    treeUniforms.uTime.value = t;
+    treeUniforms.uSunDir.value.copy(atmo.sunDir);
+    treeUniforms.uSunCol.value.copy(atmo.sun.color).multiplyScalar(atmo.sun.intensity);
+    facadeUniforms.uTime.value = t;
+    facadeUniforms.uSunDir.value.copy(atmo.sunDir);
+    const focus = camera.position.clone();
+    focus.y = terrain.heightAt(focus.x, focus.z);
+    atmo.update(focus.addScaledVector(new THREE.Vector3(-Math.sin(fly.yaw), 0, -Math.cos(fly.yaw)), 60));
+    renderer.toneMappingExposure = atmo.exposure * autoExp.scale;
+    if (!ssao.render()) renderer.render(scene, camera);
+    // test harness: grab the frame right after rendering it (no extra frame, no preserveDrawingBuffer)
+    if (window.__grab) { window.__grabbed = canvas.toDataURL('image/jpeg', 0.92); window.__grab = false; }
+    autoExp.update(dt);
+    frames++; acc += dt;
+    if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }
+    const p = camera.position;
+    $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
+    if (!hidden && (buildings.done || params.has('fast'))) { $('loading').classList.add('hidden'); hidden = true; }
+    window.__ready = buildings.done && streets.done;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+boot().catch((e) => { console.error(e); $('loadtext').textContent = 'Error: ' + e.message; });

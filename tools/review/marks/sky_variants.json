@@ -1,0 +1,6 @@
+[
+ {"name": "S0", "js": "1"},
+ {"name": "S1", "js": "{ const a = __game.atmo; a.skyScale.value = 0.45; a.envIntensity = 0.3; a.baseExposure = 0.95; a.setSun(38, 215); }"},
+ {"name": "S2", "js": "{ const a = __game.atmo; a.skyScale.value = 0.35; a.envIntensity = 0.4; a.baseExposure = 1.15; a.setSun(38, 215); }"},
+ {"name": "S3", "js": "{ const a = __game.atmo; a.skyScale.value = 0.3; a.envIntensity = 0.3; a.baseExposure = 1.3; a.setSun(38, 215); }"}
+]

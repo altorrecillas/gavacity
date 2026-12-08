@@ -1,0 +1,11 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: radial-gradient(ellipse at center, #1c2733 0%, #070a0d 75%); z-index: 50; transition: opacity .6s; }
+#loading.hidden { opacity: 0; pointer-events: none; }
+#loading .logo { font-size: 64px; font-weight: 900; letter-spacing: 4px; font-style: italic; text-shadow: 0 6px 30px rgba(0,0,0,.6); }
+#loading .logo span { color: #ffb627; }
+#loading .bar { width: 420px; max-width: 70vw; height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; overflow: hidden; }
+#loadbar { width: 0%; height: 100%; background: linear-gradient(90deg, #ffb627, #ff6a3d); transition: width .2s; }
+#loadtext { font-size: 13px; opacity: .7; letter-spacing: 1px; }
+#debug { position: fixed; left: 8px; bottom: 8px; font: 12px/1.4 ui-monospace, monospace; color: #fff; text-shadow: 0 1px 2px #000; z-index: 10; pointer-events: none; white-space: pre; }
+@media (max-width: 700px) { #debug { font-size: 10px; white-space: normal; right: 8px; } }

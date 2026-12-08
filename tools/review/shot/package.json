@@ -1,0 +1,7 @@
+{
+  "name": "gavanite-review-shots",
+  "private": true,
+  "type": "module",
+  "description": "Headless renders of the game and Street View reference captures for the street-by-street review (never shipped).",
+  "dependencies": { "puppeteer-core": "^23" }
+}

@@ -1,0 +1,3 @@
+{
+  "_comment": "Street-alignment tree species seen on Street View, street by street (name as in OSM). Species: stone_pine, aleppo_pine, plane, palm, broadleaf, cypress, olive, shrub, washingtonia. Read by build_map.py step trees."
+}

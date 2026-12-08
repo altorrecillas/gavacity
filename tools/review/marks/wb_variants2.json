@@ -1,0 +1,5 @@
+[
+ {"name": "E", "js": "{ const g = __game; g.renderer.toneMappingExposure = 0.42; g.atmo.sun.color.setRGB(1.0, 0.95, 0.86); g.atmo.hemi.color.setHex(0xdfe4ea); g.atmo.hemi.intensity = 0.25; g.scene.environmentIntensity = 0.15; }"},
+ {"name": "F", "js": "{ const g = __game; const u = g.atmo.sky.material.uniforms; u.turbidity.value = 2.6; u.rayleigh.value = 1.1; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8; g.atmo._updateEnv(); g.scene.environmentIntensity = 0.15; }"},
+ {"name": "G", "js": "{ const g = __game; g.renderer.toneMappingExposure = 0.37; g.atmo.sun.color.setRGB(1.0, 0.93, 0.82); g.scene.environmentIntensity = 0.12; }"}
+]

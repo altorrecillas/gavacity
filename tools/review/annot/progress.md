@@ -1,0 +1,36 @@
+# Facade sheet annotation progress (agents, Opus, 20 sheets = 120 photos each)
+Prompt: annot/prompt_template.txt ({SHEETS}, {OUT}=b_sNNNN). Output: /media/alejandro/WDBLACK4T/GavaNite/cache/raw/fachadas/sheets/b_sNNNN.jsonl
+- s0000-s0004  done (pilot, b_s0000)
+- s0005-s0024  done (b_s0005)
+- s0025-s0044  done (b_s0025)
+- s0045-s0064  done (b_s0045)
+- s0065-s0084  done (b_s0065)
+- s0085-s0104  done (b_s0085)
+- s0105-s0124  done (b_s0105)
+- s0125-s0144  done (b_s0125)
+- s0145-s0164  done (b_s0145)
+- s0165-s0184  done (b_s0165)
+- s0185-s0204  done (b_s0185); check vs SV: 6538203DF1763H (under construction 2015)
+- s0205-s0224  done (b_s0205)
+- s0225-s0244  done (b_s0225)
+- s0245-s0264  done (b_s0245); same house on two parcels: 6230629/6230630, 6130503/6130504, 6130505/6130506
+- s0265-s0284  done (b_s0265)
+- s0285-s0304  done (b_s0285); 6630602-05 DF1763B: same block type, faces described inconsistently (gable end vs long side)
+- s0305-s0324  done (b_s0305)
+- s0325-s0344  done (b_s0325); J also used for brick lattice (celosía): consider a lattice variant
+- s0345-s0364  done (b_s0345)
+- s0365-s0384  done (b_s0365); terraced rows: check parcel = one unit or the whole row
+- s0385-s0404  done (b_s0385)
+- s0405-s0424  done (b_s0405); 5836209/5836210 same house; 5837914 photo between two houses
+- s0425-s0444  done (b_s0425); 6931714 photo between two houses
+- s0445-s0464  done (b_s0445); 5837905/5837906 identical photo (narrow ochre front no.43)
+- s0465-s0484  done (b_s0465); 6627301 row of ~10 units; IES El Calamot 5736702
+- s0485-s0504  done (b_s0485); Hospital Brugués 6728807, CEIP Marta Mata 6341903
+- s0505-s0524  done (b_s0505)
+- s0525-s0544  done (b_s0525)
+- s0545-s0564  done (b_s0545)
+- s0565-s0584  done (b_s0565); Gavà station 7231802; bakery 7334101/102 same building
+- s0585-s0604  PARTIAL (reboot): b_s0585 114 lines, last ref 7042115DF1764D
+- s0605-s0624  PARTIAL (reboot): b_s0605 96 lines, last ref 7142818DF1774A
+- s0625-s0644  PARTIAL (reboot): b_s0625 66 lines, last ref 6844208DF1764D
+Manifest lost on 2026-12-08: re-run annot_prep.py (skips every described ref) and continue with new files c_sNNNN.jsonl. ~200k tokens / 20 min per agent.

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Gavá City — visor de modelos</title>
+<style>html,body{margin:0;height:100%;background:#9ab;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js","three/addons/":"../vendor/three/jsm/"}}</script>
+</head>
+<body>
+<script type="module">
+// Dev viewer: ?file=assets/models/cars.glb&cam=x,y,z&look=x,y,z&filter=lod0
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { makeCarMaterials } from '../src/world/carMaterials.js';
+const q = new URLSearchParams(location.search);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.9;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fb4c8);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.6;
+const sun = new THREE.DirectionalLight(0xfff3e0, 2.6); sun.position.set(6, 10, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20 });
+scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 500);
+const c = (q.get('cam') || '14,5,18').split(',').map(Number), l = (q.get('look') || '6,0.6,6').split(',').map(Number);
+cam.position.set(...c); cam.lookAt(...l);
+const mats = makeCarMaterials();
+const palette = [0xf2f2f2, 0x1a1a1c, 0x8a8f96, 0xb3122a, 0x1d3f7a, 0xcfcfd2, 0x3b3f44];
+new GLTFLoader().load('../' + (q.get('file') || 'assets/models/cars.glb'), (g) => {
+  let k = 0;
+  g.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    const swap = (m) => { const n = m.name; if (n === 'paint') { const p = mats.paint.clone(); p.color.setHex(palette[k++ % palette.length]); return p; } return mats[n] || m; };
+    o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
+  });
+  const f = q.get('filter');
+  if (f) g.scene.traverse((o) => { if (o.isMesh && !o.name.includes(f) && !(o.parent && o.parent.name.includes(f))) o.visible = false; });
+  scene.add(g.scene);
+  renderer.render(scene, cam);
+  window.__ready = true;
+});
+</script>
+</body>
+</html>

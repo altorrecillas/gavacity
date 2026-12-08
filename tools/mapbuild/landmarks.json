@@ -1,0 +1,809 @@
+{
+ "_comment": "Hand-built landmarks (build_map.py step buildings, load_landmarks). Volumes measured on the ICGC LiDAR 2022 (nDSM in the landmark's own frame), materials and openings from Street View. Frame: c = world x,z of the origin, ang = direction of +u in degrees (atan2(dz, dx)); +v is to the left of +u. Shapes: rect [u0,u1,v0,v1], oct [u,v,r], ngon [u,v,r,n], poly [[u,v],...]. h = top of the walls above the ground, base = bottom (elevated parts), ridge = roof rise above h. Sheets follow tools/mapbuild/FACADES.md; `facades` give one wall (the edge nearest to `at`) its own sheet.",
+ "landmarks": [
+  {
+   "id": "01",
+   "name": "Església de Sant Pere",
+   "year": 1944,
+   "frame": {
+    "c": [
+     -1139.4,
+     -1328.8
+    ],
+    "ang": 71.7
+   },
+   "drop": {
+    "rect": [
+     -25.0,
+     24.0,
+     -13.0,
+     12.0
+    ]
+   },
+   "roof_col": "#A65A3C",
+   "style": "church",
+   "sheet": {
+    "kind": "church",
+    "mat": "brick",
+    "wall": "#A85E3B",
+    "base_mat": "stone",
+    "base": "#A2694F",
+    "base_h": 1.4,
+    "shut_type": "none",
+    "frame": "#9C5236",
+    "cornice": true,
+    "win_w": 0.4,
+    "ground": "X",
+    "conf": 0.85
+   },
+   "parts": [
+    {
+     "name": "nave",
+     "rect": [
+      3.6,
+      21.4,
+      -6.0,
+      5.0
+     ],
+     "h": 11.4,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 1.9,
+     "axis": "u",
+     "sheet": {
+      "upper": "XXXX",
+      "top": "AAAA",
+      "bay": 4.45
+     }
+    },
+    {
+     "name": "front gable wall",
+     "rect": [
+      21.4,
+      21.8,
+      -6.0,
+      5.0
+     ],
+     "h": 11.4,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 2.8,
+     "axis": "u",
+     "sheet": {
+      "upper": "X",
+      "top": "X",
+      "bay": 11.0
+     },
+     "facades": [
+      {
+       "at": [
+        21.8,
+        -0.5
+       ],
+       "sheet": {
+        "ground": "QQQ",
+        "upper": "X",
+        "top": "X",
+        "bay": 11.0
+       }
+      }
+     ]
+    },
+    {
+     "name": "front cornice",
+     "rect": [
+      21.8,
+      22.12,
+      -6.0,
+      5.0
+     ],
+     "base": 6.0,
+     "h": 6.35,
+     "roof": "plain",
+     "floors": 0,
+     "sheet": {
+      "mat": "stone",
+      "wall": "#9C968C",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "frontis panel",
+     "rect": [
+      21.8,
+      22.02,
+      -4.6,
+      3.6
+     ],
+     "h": 11.4,
+     "roof": "gable",
+     "floors": 2,
+     "base": 6.6,
+     "ridge": 2.3,
+     "axis": "u",
+     "sheet": {
+      "mat": "render",
+      "wall": "#C4A887",
+      "base_mat": "render",
+      "base": "#C4A887",
+      "base_h": 0,
+      "cornice": false,
+      "ground": "X",
+      "upper": "O",
+      "top": "O",
+      "bay": 8.2,
+      "win_w": 0.42
+     }
+    },
+    {
+     "name": "crossing",
+     "rect": [
+      -8.5,
+      3.6,
+      -6.0,
+      5.0
+     ],
+     "h": 12.0,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.6,
+     "sheet": {
+      "upper": "XX",
+      "bay": 6.0
+     }
+    },
+    {
+     "name": "drum",
+     "oct": [
+      -2.2,
+      -0.5,
+      6.3
+     ],
+     "h": 15.9,
+     "roof": "cone",
+     "ridge": 3.4,
+     "floors": 3,
+     "sheet": {
+      "upper": "X",
+      "top": "X",
+      "bay": 4.8,
+      "win_w": 0.45
+     }
+    },
+    {
+     "name": "lantern",
+     "oct": [
+      -2.2,
+      -0.5,
+      2.1
+     ],
+     "base": 17.6,
+     "h": 21.1,
+     "roof": "cone",
+     "ridge": 1.3,
+     "floors": 2,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "A",
+      "top": "A",
+      "ground": "X",
+      "bay": 1.6,
+      "win_w": 0.6
+     }
+    },
+    {
+     "name": "lantern cross",
+     "rect": [
+      -2.27,
+      -2.13,
+      -0.57,
+      -0.43
+     ],
+     "h": 23.9,
+     "roof": "plain",
+     "floors": 0,
+     "base": 22.2,
+     "sheet": {
+      "mat": "metal",
+      "wall": "#3A3836",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "lantern cross arm",
+     "rect": [
+      -2.27,
+      -2.13,
+      -0.95,
+      -0.05
+     ],
+     "h": 23.3,
+     "roof": "plain",
+     "floors": 0,
+     "base": 23.15,
+     "sheet": {
+      "mat": "metal",
+      "wall": "#3A3836",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "transept",
+     "rect": [
+      -8.5,
+      3.6,
+      -11.3,
+      10.3
+     ],
+     "h": 11.0,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 1.8,
+     "axis": "v",
+     "sheet": {
+      "upper": "XXX",
+      "top": "XAX",
+      "bay": 4.0
+     }
+    },
+    {
+     "name": "transept gable east",
+     "rect": [
+      -8.5,
+      3.6,
+      -11.7,
+      -11.3
+     ],
+     "h": 11.0,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 2.6,
+     "axis": "v",
+     "sheet": {
+      "upper": "X",
+      "bay": 12.1
+     }
+    },
+    {
+     "name": "transept gable west",
+     "rect": [
+      -8.5,
+      3.6,
+      10.3,
+      10.7
+     ],
+     "h": 11.0,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 2.6,
+     "axis": "v",
+     "sheet": {
+      "upper": "X",
+      "bay": 12.1
+     }
+    },
+    {
+     "name": "transept panel east",
+     "rect": [
+      -5.9,
+      1.5,
+      -11.92,
+      -11.7
+     ],
+     "h": 11.0,
+     "roof": "gable",
+     "floors": 2,
+     "base": 4.6,
+     "ridge": 2.0,
+     "axis": "v",
+     "sheet": {
+      "mat": "render",
+      "wall": "#C4A887",
+      "base_mat": "render",
+      "base": "#C4A887",
+      "base_h": 0,
+      "cornice": false,
+      "ground": "X",
+      "upper": "O",
+      "top": "O",
+      "bay": 7.4,
+      "win_w": 0.36
+     }
+    },
+    {
+     "name": "transept panel west",
+     "rect": [
+      -5.9,
+      1.5,
+      10.7,
+      10.92
+     ],
+     "h": 11.0,
+     "roof": "gable",
+     "floors": 2,
+     "base": 4.6,
+     "ridge": 2.0,
+     "axis": "v",
+     "sheet": {
+      "mat": "render",
+      "wall": "#C4A887",
+      "base_mat": "render",
+      "base": "#C4A887",
+      "base_h": 0,
+      "cornice": false,
+      "ground": "X",
+      "upper": "O",
+      "top": "O",
+      "bay": 7.4,
+      "win_w": 0.36
+     }
+    },
+    {
+     "name": "presbytery",
+     "rect": [
+      -16.5,
+      -8.5,
+      -4.5,
+      3.5
+     ],
+     "h": 10.7,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 0.9,
+     "axis": "u",
+     "sheet": {
+      "upper": "XX",
+      "top": "AA",
+      "bay": 4.0
+     }
+    },
+    {
+     "name": "north link",
+     "rect": [
+      -18.5,
+      -16.5,
+      -4.5,
+      3.5
+     ],
+     "h": 7.4,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.4,
+     "sheet": {
+      "upper": "X",
+      "bay": 4.0
+     }
+    },
+    {
+     "name": "north porch",
+     "rect": [
+      -23.6,
+      -18.5,
+      -5.0,
+      4.5
+     ],
+     "h": 4.7,
+     "roof": "hip",
+     "floors": 1,
+     "ridge": 0.6,
+     "sheet": {
+      "bay": 9.5
+     },
+     "facades": [
+      {
+       "at": [
+        -23.6,
+        -0.25
+       ],
+       "sheet": {
+        "ground": "QQQ",
+        "bay": 9.5
+       }
+      }
+     ]
+    },
+    {
+     "name": "chapels east",
+     "rect": [
+      -23.6,
+      -8.5,
+      -11.5,
+      -5.0
+     ],
+     "h": 7.9,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.5,
+     "sheet": {
+      "upper": "XXXX",
+      "top": "AXAX",
+      "bay": 3.75
+     }
+    },
+    {
+     "name": "chapels west",
+     "rect": [
+      -23.6,
+      -8.5,
+      4.5,
+      11.0
+     ],
+     "h": 7.9,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.5,
+     "sheet": {
+      "upper": "XXXX",
+      "top": "AXAX",
+      "bay": 3.75
+     }
+    },
+    {
+     "name": "chapel gable east",
+     "rect": [
+      -23.85,
+      -23.6,
+      -11.5,
+      -5.0
+     ],
+     "h": 7.9,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 2.1,
+     "axis": "u",
+     "sheet": {
+      "upper": "O",
+      "top": "O",
+      "bay": 6.5,
+      "win_w": 0.28
+     }
+    },
+    {
+     "name": "chapel gable west",
+     "rect": [
+      -23.85,
+      -23.6,
+      4.5,
+      11.0
+     ],
+     "h": 7.9,
+     "roof": "gable",
+     "floors": 2,
+     "ridge": 2.1,
+     "axis": "u",
+     "sheet": {
+      "upper": "O",
+      "top": "O",
+      "bay": 6.5,
+      "win_w": 0.28
+     }
+    },
+    {
+     "name": "aisle east",
+     "rect": [
+      3.6,
+      16.7,
+      -9.0,
+      -6.0
+     ],
+     "h": 6.6,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.7,
+     "sheet": {
+      "upper": "XXX",
+      "top": "AAA",
+      "bay": 4.37
+     }
+    },
+    {
+     "name": "aisle west",
+     "rect": [
+      3.6,
+      16.0,
+      5.0,
+      8.0
+     ],
+     "h": 6.4,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.7,
+     "sheet": {
+      "upper": "XXX",
+      "top": "AAA",
+      "bay": 4.13
+     }
+    },
+    {
+     "name": "annex west",
+     "rect": [
+      16.0,
+      21.6,
+      5.0,
+      10.0
+     ],
+     "h": 6.9,
+     "roof": "hip",
+     "floors": 2,
+     "ridge": 0.9,
+     "sheet": {
+      "upper": "X",
+      "top": "A",
+      "bay": 5.0,
+      "win_w": 0.3
+     }
+    },
+    {
+     "name": "bell tower base",
+     "rect": [
+      16.7,
+      22.2,
+      -11.5,
+      -6.0
+     ],
+     "h": 12.0,
+     "roof": "flat",
+     "floors": 3,
+     "sheet": {
+      "upper": "A",
+      "top": "O",
+      "bay": 5.5,
+      "win_w": 0.2
+     }
+    },
+    {
+     "name": "bell tower shaft",
+     "rect": [
+      17.05,
+      21.85,
+      -11.15,
+      -6.35
+     ],
+     "h": 25.2,
+     "roof": "plain",
+     "floors": 4,
+     "base": 12.0,
+     "sheet": {
+      "mat": "render",
+      "wall": "#C4A887",
+      "base_mat": "render",
+      "base": "#C4A887",
+      "base_h": 0,
+      "cornice": false,
+      "ground": "X",
+      "upper": "s",
+      "top": "Z",
+      "bay": 4.8,
+      "win_w": 0.38
+     }
+    },
+    {
+     "name": "bell tower pilaster",
+     "rect": [
+      16.85,
+      17.6,
+      -11.35,
+      -10.6
+     ],
+     "h": 25.2,
+     "roof": "plain",
+     "floors": 4,
+     "base": 12.0,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "X"
+     }
+    },
+    {
+     "name": "bell tower pilaster",
+     "rect": [
+      16.85,
+      17.6,
+      -6.9,
+      -6.15
+     ],
+     "h": 25.2,
+     "roof": "plain",
+     "floors": 4,
+     "base": 12.0,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "X"
+     }
+    },
+    {
+     "name": "bell tower pilaster",
+     "rect": [
+      21.3,
+      22.05,
+      -11.35,
+      -10.6
+     ],
+     "h": 25.2,
+     "roof": "plain",
+     "floors": 4,
+     "base": 12.0,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "X"
+     }
+    },
+    {
+     "name": "bell tower pilaster",
+     "rect": [
+      21.3,
+      22.05,
+      -6.9,
+      -6.15
+     ],
+     "h": 25.2,
+     "roof": "plain",
+     "floors": 4,
+     "base": 12.0,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "X"
+     }
+    },
+    {
+     "name": "belfry",
+     "rect": [
+      16.85,
+      22.05,
+      -11.35,
+      -6.15
+     ],
+     "h": 28.7,
+     "roof": "flat",
+     "floors": 1,
+     "base": 25.2,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "KKK",
+      "bay": 1.73,
+      "cornice": true
+     }
+    },
+    {
+     "name": "belfry cornice",
+     "rect": [
+      16.6,
+      22.3,
+      -11.6,
+      -5.9
+     ],
+     "h": 29.1,
+     "roof": "plain",
+     "floors": 0,
+     "base": 28.7,
+     "sheet": {
+      "mat": "render",
+      "wall": "#B9A88C",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "bell tower roof",
+     "rect": [
+      16.85,
+      22.05,
+      -11.35,
+      -6.15
+     ],
+     "h": 29.4,
+     "roof": "cone",
+     "floors": 0,
+     "base": 29.1,
+     "ridge": 1.0,
+     "sheet": {
+      "mat": "brick",
+      "wall": "#A85E3B",
+      "base_h": 0,
+      "upper": "X",
+      "top": "",
+      "ground": "X"
+     }
+    },
+    {
+     "name": "bell tower mast",
+     "rect": [
+      19.4,
+      19.5,
+      -8.8,
+      -8.7
+     ],
+     "h": 32.3,
+     "roof": "plain",
+     "floors": 0,
+     "base": 30.3,
+     "sheet": {
+      "mat": "metal",
+      "wall": "#3A3836",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "step 1",
+     "rect": [
+      21.8,
+      23.15,
+      -6.3,
+      5.3
+     ],
+     "h": 0.16,
+     "roof": "plain",
+     "floors": 0,
+     "sheet": {
+      "mat": "stone",
+      "wall": "#9B7F6E",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "step 2",
+     "rect": [
+      21.8,
+      22.8,
+      -6.0,
+      5.0
+     ],
+     "h": 0.32,
+     "roof": "plain",
+     "floors": 0,
+     "sheet": {
+      "mat": "stone",
+      "wall": "#9B7F6E",
+      "base_h": 0,
+      "upper": "X"
+     }
+    },
+    {
+     "name": "step 3",
+     "rect": [
+      21.8,
+      22.45,
+      -5.7,
+      4.7
+     ],
+     "h": 0.48,
+     "roof": "plain",
+     "floors": 0,
+     "sheet": {
+      "mat": "stone",
+      "wall": "#9B7F6E",
+      "base_h": 0,
+      "upper": "X"
+     }
+    }
+   ]
+  }
+ ]
+}

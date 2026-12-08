@@ -1,0 +1,84 @@
+// Camera-like automatic exposure (eye adaptation).
+import { gradeInverse } from './grade.js';
+//
+// Every few frames the displayed image is resolved and shrunk on the GPU (two framebuffer blits) to 32 x 18 pixels
+// and read back; the log-average luminance of its lower 60 % (the street, not the sky: a photographer exposes for
+// the scene) is driven toward a target measured on Street View captures of Gavà (0.19 linear). The correction is
+// smoothed like eye adaptation, fast while the world is still loading.
+export class AutoExposure {
+  constructor(renderer, opts = {}) {
+    this.renderer = renderer;
+    this.gl = renderer.getContext();
+    this.w = 32; this.h = 18;
+    this.target = opts.target ?? 0.2;
+    this.every = opts.every ?? 4;
+    this.scale = 1.0;                 // multiplies the base exposure of the sky model
+    this.min = 0.3; this.max = 3.0;
+    this.enabled = opts.enabled ?? true;
+    this.frame = 0;
+    this.measured = NaN;
+    this.px = new Uint8Array(this.w * this.h * 4);
+    this.ungrade = gradeInverse();     // after installGrade(): meter the light before the camera curve (grade.js)
+    this._small = this._target(this.w, this.h);
+    this._full = null; this._fw = 0; this._fh = 0;
+    // A lost WebGL context takes these raw framebuffers with it: three.js restores its own objects, not ours. Without
+    // this the blits below fail (INVALID_OPERATION) and readPixels silently reads the 32x18 bottom-left corner of the
+    // frame instead, so the exposure follows a patch of road. Seen 2026-12-08 in the headless Vulkan harness, where
+    // the context is lost and restored once at boot; any browser can lose it (GPU reset, driver update, mobile).
+    const cv = renderer.domElement;
+    cv.addEventListener('webglcontextlost', () => { this._lost = true; });
+    cv.addEventListener('webglcontextrestored', () => {
+      this._lost = false;
+      this._small = this._target(this.w, this.h);
+      this._full = null; this._fw = 0; this._fh = 0;
+    });
+  }
+
+  _target(w, h) {
+    const gl = this.gl;
+    const fb = gl.createFramebuffer(), rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    return { fb, rb };
+  }
+
+  // call right after rendering the frame to the canvas
+  update(dt) {
+    if (!this.enabled || this._lost || (this.frame++ % this.every)) return;
+    const gl = this.gl;
+    const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+    if (!this._full || this._fw !== W || this._fh !== H) {
+      if (this._full) { gl.deleteFramebuffer(this._full.fb); gl.deleteRenderbuffer(this._full.rb); }
+      this._full = this._target(W, H); this._fw = W; this._fh = H;
+    }
+    // resolve the multisampled canvas at full size, then shrink with linear filtering
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this._full.fb);
+    gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._full.fb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this._small.fb);
+    gl.blitFramebuffer(0, 0, W, Math.round(H * 0.6), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._small.fb);
+    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, this.px);
+    // leave both bindings at the canvas, as three.js expects after rendering to it (no resetState: it would also
+    // forget the reversed depth buffer setup)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    let s = 0;
+    const n = this.w * this.h;
+    for (let i = 0; i < n; i++) {
+      const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      const Y = 0.2126 * lin(this.px[i * 4]) + 0.7152 * lin(this.px[i * 4 + 1]) + 0.0722 * lin(this.px[i * 4 + 2]);
+      s += Math.log(this.ungrade(Y) + 1e-3);
+    }
+    const m = Math.exp(s / n);
+    this.measured = m;
+    // the displayed luminance answers the exposure less than linearly (tone curve): partial steps, faster early on
+    const k = this.frame < 200 ? 0.8 : Math.min(1, 0.25 * dt * this.every * 10);
+    this.scale = Math.min(this.max, Math.max(this.min, this.scale * Math.pow(this.target / Math.max(m, 1e-3), k)));
+  }
+}

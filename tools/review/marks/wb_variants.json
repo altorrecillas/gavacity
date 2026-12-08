@@ -1,0 +1,6 @@
+[
+ {"name": "A", "js": "1"},
+ {"name": "B", "js": "__game.renderer.toneMappingExposure = 0.40"},
+ {"name": "C", "js": "const g = __game; g.renderer.toneMappingExposure = 0.40; g.atmo.sun.color.setRGB(1.0, 0.93, 0.82); g.atmo.hemi.color.setHex(0xd9e3f0); g.scene.environmentIntensity = 0.28"},
+ {"name": "D", "js": "const g = __game; g.renderer.toneMappingExposure = 0.34; g.atmo.sun.color.setRGB(1.0, 0.91, 0.78); g.atmo.hemi.color.setHex(0xe0e4ea); g.scene.environmentIntensity = 0.24"}
+]

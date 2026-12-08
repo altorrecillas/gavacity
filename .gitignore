@@ -1,0 +1,37 @@
+# secrets / local-only
+.streetview_key
+referencias/streetview_cache/
+# map build caches (raw downloads are large; regenerate with tools/fetch_data.sh)
+tools/.cache/
+tools/mapbuild/__pycache__/
+__pycache__/
+*.pyc
+.DS_Store
+
+# data cache: LiDAR, Catastro (incl. private facade photos), ortho... never in the repo
+/cache/
+# transfer packages from the old machine
+/_traspaso/
+
+# local toolchain installed in the project folder (Blender, Node, Python libs)
+/tools/blender-5.3.0/
+/tools/node/
+/tools/pylibs/
+
+# tools/review working outputs: Street View captures, Catastro contact sheets, renders
+/tools/review/tour/
+/tools/review/sv/
+/tools/review/landmarks/
+/tools/review/props_build/
+/tools/review/annot/sheets/
+/tools/review/annot/manifest.json
+/tools/review/shot/node_modules/
+/tools/review/pylibs/
+/tools/review/*.frag
+
+# build intermediates and local-only files
+/assets/map/omarks.det.bin.gz
+/.claude/
+/research_notes/
+/tools/review/replay_from_transcript.py
+/tools/review/logs/

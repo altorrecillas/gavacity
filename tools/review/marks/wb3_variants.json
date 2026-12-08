@@ -1,0 +1,5 @@
+[
+ {"name": "W1", "js": "{ const a = __game.atmo; a.skyBright = 0.25; a.envIntensity = 0.45; a.baseExposure = 1.6; a.wb.set(1.08, 1.0, 0.86); a.setSun(38, 215); }"},
+ {"name": "W2", "js": "{ const a = __game.atmo; a.skyBright = 0.22; a.envIntensity = 0.5; a.baseExposure = 1.95; a.wb.set(1.10, 1.0, 0.84); a.setSun(38, 215); }"},
+ {"name": "W3", "js": "{ const a = __game.atmo; a.skyBright = 0.3; a.envIntensity = 0.4; a.baseExposure = 1.75; a.wb.set(1.06, 1.0, 0.88); a.setSun(38, 215); }"}
+]

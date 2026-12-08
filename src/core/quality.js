@@ -1,0 +1,136 @@
+// Quality tiers. One is picked before the WebGL context exists (MSAA is a context attribute) from what the
+// device reports: GPU name, touch / mobile, memory. ?q=low|medium|high|ultra overrides it.
+// 'high' is the reference look (what the review harness renders); lower tiers trade shadow resolution,
+// ambient occlusion, grass, near-field ortho detail and view distances for memory and GPU time.
+// At run time a governor scales the render resolution to hold the frame rate (dynamic resolution).
+//
+// ds scales every streaming / LOD distance (trees, cars, props, street geometry, balconies).
+
+export const TIERS = {
+  low:    { prCap: 1.0, prMin: 0.5, msaa: false, shadowSize: 1024, shadowRange: 120, ssao: false, grass: false, hi: false, ds: 0.55 },
+  medium: { prCap: 1.0, prMin: 0.6, msaa: true,  shadowSize: 2048, shadowRange: 150, ssao: false, grass: true,  hi: true,  ds: 0.75 },
+  high:   { prCap: 1.5, prMin: 0.7, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.0 },
+  ultra:  { prCap: 2.0, prMin: 0.8, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.25 },
+};
+
+// the live settings, read by the world modules when they are built
+export const Q = { tier: 'high', gpu: '', ...TIERS.high };
+
+export function setTier(name) {
+  Object.assign(Q, TIERS[name] || TIERS.high, { tier: TIERS[name] ? name : 'high' });
+  return Q;
+}
+
+function gpuInfo() {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2');
+    if (!gl) return null;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0;
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    return { name, maxTex };
+  } catch (e) { return null; }
+}
+
+// Best guess from what the browser exposes. ?q= forces a tier and is remembered on this device (localStorage),
+// ?q=auto forgets it. Phones: flagship GPUs (Adreno 730+, Immortalis, Xclipse 9xx) with ≥8 GB get 'high' —
+// a OnePlus 12 holds ~48 fps there, limited by the CPU, not the GPU; other recent ones 'medium'. iPhones
+// report only "Apple GPU", so they stay 'medium' (a tab gets ~1.5 GB on iOS before it is killed). Some
+// browsers (Brave, privacy modes) hide the GPU name: then a 16k max texture size (recent desktop-class GPUs)
+// stands in for it.
+const STORE = 'gava.quality';
+export function detectTier(params) {
+  let forced = params && params.get('q');
+  try {
+    if (forced === 'auto') { localStorage.removeItem(STORE); forced = null; }
+    else if (forced && TIERS[forced]) localStorage.setItem(STORE, forced);
+    else forced = localStorage.getItem(STORE);
+  } catch (e) { /* storage blocked: only the URL counts */ }
+  const info = gpuInfo();
+  Q.gpu = info ? info.name : '';
+  if (forced && TIERS[forced]) { Q.forced = true; return forced; }
+  if (!info) return 'low';                             // no WebGL2: the game will not run well, if at all
+  const g = info.name.toLowerCase();
+  const known = /adreno|mali|immortalis|xclipse|powervr|apple|nvidia|geforce|rtx|gtx|radeon|intel|iris|uhd|arc/.test(g);
+  const ua = navigator.userAgent;
+  const mobile = /android|iphone|ipad|ipod|mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua));
+  const mem = navigator.deviceMemory || 8;              // Chromium on https only, rounded and capped at 8
+  if (/swiftshader|llvmpipe|softpipe|basic render/.test(g)) return 'low';
+  if (mobile) {
+    if (mem <= 3) return 'low';
+    if (/apple/.test(g)) return 'medium';
+    if (/adreno[^0-9]*(7[3-9]\d|8\d\d)|immortalis|xclipse 9\d\d/.test(g)) return mem >= 8 ? 'high' : 'medium';
+    if (/adreno[^0-9]*(6[4-9]\d|7\d\d)|mali-g(7[1-9]|[89]\d|[1-9]\d\d)|xclipse/.test(g)) return 'medium';
+    if (!known) return info.maxTex >= 16384 ? 'medium' : 'low';
+    return 'low';
+  }
+  if (/rtx|radeon rx|radeon pro|gtx 1(0[6-9]|6)|gtx 9[78]|arc a[57]|apple m\d (pro|max|ultra)/.test(g)) return 'high';
+  if (/apple m\d|iris xe|arc|radeon(\(tm\))? (graphics|[6-9][0-9]0m)|gtx|geforce mx|quadro/.test(g)) return 'medium';
+  if (/intel|uhd|hd graphics|mali|adreno|powervr/.test(g)) return mem >= 8 ? 'medium' : 'low';
+  return mem <= 4 ? 'medium' : 'high';
+}
+
+// Dynamic resolution: every ~1.5 s the mean frame time is compared with the target and the pixel ratio is
+// stepped, and every step is a trial judged by the next windows. Lowering the resolution only helps when the
+// GPU is filling pixels: on a phone the frame is often limited by the CPU (JS, draw calls) instead, and then
+// fewer pixels just blur the image. So a down-step (×0.85, 28% fewer pixels) that does not cut the frame
+// time by ≥7% is undone, and while the frame is known not to depend on the pixel count the resolution is
+// raised (×1.15) towards the cap for as long as that costs no frame time. An up-step that costs >6% (and
+// drops below ~58 fps) is undone too. Each undone step backs that direction off for 30 s, doubling up to
+// 4 min while the answer stays the same, so a settled level is only re-probed now and then. Off with ?pr=.
+export class ResolutionGovernor {
+  constructor(renderer, { cap, min, targetFps = 50 }) {
+    this.r = renderer; this.cap = cap; this.min = min;
+    this.slowMs = 1000 / targetFps; this.fastMs = 1000 / 58;
+    this.pr = renderer.getPixelRatio();
+    this.acc = 0; this.n = 0; this.good = 0;
+    this.trial = null;              // { from, base, down, skip }: a step being judged
+    this.noDownUntil = 0; this.noUpUntil = 0; this.downWait = 30000; this.upWait = 30000;
+    this.pixelFree = false;         // last trial showed the frame time does not depend on the pixel count
+    this.freeMs = 0;                //   ... at this frame time
+  }
+  set(pr) {
+    this.pr = pr;
+    this.r.setPixelRatio(pr); this.r.setSize(innerWidth, innerHeight);
+  }
+  update(dtMs, nowMs) {
+    if (dtMs > 100) return;                             // tab switch / loading hitch: not a measure of speed
+    this.acc += dtMs; this.n++;
+    if (this.acc < 1500) return;
+    const avg = this.acc / this.n; this.acc = 0; this.n = 0;
+
+    const t = this.trial;
+    if (t) {
+      if (t.skip-- > 0) return;                         // the window right after a resize carries its hitches
+      this.trial = null;
+      if (t.down) {
+        if (avg > t.base * 0.93) {
+          this.set(t.from); this.pixelFree = true; this.freeMs = t.base;
+          this.noDownUntil = nowMs + this.downWait; this.downWait = Math.min(240000, this.downWait * 2);
+        } else { this.pixelFree = false; this.downWait = 30000; }
+      } else if (avg > t.base * 1.06 && avg > this.fastMs) {
+        this.set(t.from); this.pixelFree = false;
+        this.noUpUntil = nowMs + this.upWait; this.upWait = Math.min(240000, this.upWait * 2);
+      } else this.upWait = 30000;
+      return;
+    }
+
+    if (this.pixelFree && avg > this.freeMs * 1.15) {   // the scene got heavier since: the old answer is stale
+      this.pixelFree = false; this.noDownUntil = 0; this.downWait = 30000;
+    }
+    if (avg > this.slowMs && this.pr > this.min + 0.01 && nowMs > this.noDownUntil) {
+      this.good = 0;
+      this.trial = { from: this.pr, base: avg, down: true, skip: 1 };
+      this.set(Math.max(this.min, this.pr * 0.85));
+    } else if (this.pr < this.cap - 0.01 && nowMs > this.noUpUntil && (avg < this.fastMs || this.pixelFree)) {
+      if (++this.good >= 2) {
+        this.good = 0;
+        this.trial = { from: this.pr, base: avg, down: false, skip: 1 };
+        this.set(Math.min(this.cap, this.pr * 1.15));
+      }
+    } else this.good = 0;
+  }
+}

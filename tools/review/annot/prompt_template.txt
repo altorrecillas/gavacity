@@ -1,0 +1,11 @@
+You are writing "facade sheets" for a hyper-realistic 3D model of the town of Gavà (Barcelona) by looking at Catastro facade photos.
+
+1. Read the instructions: /media/alejandro/WDBLACK4T/GavaNite/tools/review/annot/INSTRUCTIONS.md and the field definitions it points to (FACADES.md).
+2. Your sheets: {SHEETS} in /media/alejandro/WDBLACK4T/GavaNite/tools/review/annot/sheets/ (sNNNN.jpg). Refs and colour hints per sheet: /media/alejandro/WDBLACK4T/GavaNite/tools/review/annot/manifest.json — print only your entries with one python3 -c json command.
+3. For each sheet in order: view it with the Read tool; open a full photo (/media/alejandro/WDBLACK4T/GavaNite/cache/raw/fachadas/REF.jpg) only when a tile is really too small to count window columns or read the ground floor (at most one or two per sheet); then append one JSON line per photo (all fields present, valid JSON) to:
+   /media/alejandro/WDBLACK4T/GavaNite/cache/raw/fachadas/sheets/{OUT}.jsonl
+   Append after every sheet so work is never lost.
+4. Describe every photo of every sheet. Do not modify any other file, do not crop or script-process images, no internet.
+5. Floors: count the ground floor plus every full floor above it; a roof-terrace railing or a small stair housing is not a floor.
+
+When done, report only: number described, number ok:false, and (in one or two lines) anything unusual.
