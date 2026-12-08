@@ -29,7 +29,7 @@ same `ref` replaces an earlier one, so corrections are appended (e.g. `sheets/zz
 | `kind` | `block` (flats), `house` (terraced / town house), `villa` (detached), `industrial`, `commercial`, `public` (school, civic, sports), `church`, `other` |
 | `floors` | floors visible on the main facade, ground floor included |
 | `wall`, `mat` | main wall colour (as it would look in soft daylight, not in deep shade) and material: `render` (painted plaster), `brick` (exposed brick), `stone`, `tile` (ceramic cladding / gresite), `concrete`, `metal` (sandwich / sheet panels), `glass` (curtain wall), `corrugated` |
-| `wall2`, `wall2_mat`, `wall2_at` | second finish and where it is: `none`, `ground` (ground floor only), `top` (top floor), `upper` (every floor above the ground floor), `frames` (window surrounds), `strips` (vertical strips between bays), `bands` (horizontal band at each slab), `balconies` (balcony fronts and slab edges), `corners` (pilasters at the ends), `alternate` (every other bay) |
+| `wall2`, `wall2_mat`, `wall2_at` | second finish and where it is: `none`, `ground` (ground floor only), `top` (top floor), `upper` (every floor above the ground floor), `frames` (window surrounds), `strips` (vertical strips between bays), `bands` (horizontal band at each slab), `balconies` (balcony fronts and slab edges), `corners` (pilasters at the ends of walls over 2.5 m: not on every step of a stepped front), `alternate` (every other bay) |
 | `base`, `base_mat`, `base_h` | plinth (zócalo) colour, material (`stone`, `tile`, `render`, `brick`, `none`) and height in metres (0 = none; 3.0 = the whole ground floor clad, whatever its height) |
 | `upper` | the upper floors' bays from left to right, one letter per window column (its length is the number of bays) |
 | `top` | the top floor's bays when it differs (attic, terrace), else empty |
@@ -39,6 +39,7 @@ same `ref` replaces an earlier one, so corrections are appended (e.g. `sheets/zz
 | `shut`, `shut_type` | roller shutter (persiana) colour and type: `roller`, `louvred` (folding librillo), `none` |
 | `frame` | window frame colour |
 | `awn` | awning (toldo) colour, `null` if there are none |
+| `awn2`, `awn_style`, `awn_place`, `awn_drop`, `awn_scallop` | optional; normally read from `notes` (facade_sheets.awning_style): second colour of the stripes / bands, `solid` / `striped` / `bands` (a band of `awn2` near each end), where they hang (`balconies`, `windows`, `both`, `shops` = only over ground-floor shops), mostly lowered / vertical, scalloped valance |
 | `signs` | shop sign colours, one per `S`/`R` letter of `ground`, in order |
 | `cornice` | a visible cornice / overhanging eave at the top |
 | `attic` | the top floor is set back (ático) |
@@ -112,7 +113,7 @@ same `ref` replaces an earlier one, so corrections are appended (e.g. `sheets/zz
 | 16 | parapet colour | confidence × 100 |
 | 17 | door colour | 1 if set |
 | 18 | shop shutter colour | 1 if set |
-| 19 | reserved | |
+| 19 | awning second colour | pattern (0 solid, 1 stripes, 2 edge bands) + place << 2 (0 balconies, 1 windows, 2 both, 3 shops) + drop << 4 + scallop << 5 + 128 |
 
 ## Corrections
 

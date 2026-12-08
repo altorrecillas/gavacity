@@ -1,6 +1,7 @@
 // Materials for the generic car models (slots named in tools/blender/build_cars.py).
 // Paint is white so per-instance colour (instanceColor) gives each parked car its own colour.
 import * as THREE from 'three';
+import { STREET_REFL } from './streetRefl.js';
 
 export function makeCarMaterials() {
   const M = {};
@@ -51,9 +52,10 @@ export function makeCarMaterial() {
     sh.fragmentShader = 'varying vec4 vPbr;\n' + sh.fragmentShader
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.y;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.z;')
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n  material.clearcoat *= vPbr.w;\n#endif');
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n  material.clearcoat *= vPbr.w;\n#endif')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL);
   };
-  m.customProgramCacheKey = () => 'carpbr1';
+  m.customProgramCacheKey = () => 'carpbr2';
   return m;
 }
 

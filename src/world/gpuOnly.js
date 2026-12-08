@@ -12,6 +12,15 @@ export function gpuOnly(geo) {
   return geo;
 }
 
+// After a WebGL context loss three.js re-uploads every geometry from its arrays: one whose arrays were dropped
+// must be rebuilt instead (Buildings / Streets rebuildLost()).
+export function lostGeometry(geo) {
+  if (!geo) return false;
+  if (geo.index && geo.index.array === null) return true;
+  for (const a of Object.values(geo.attributes)) if (a.array === null) return true;
+  return false;
+}
+
 // A mesh is uploaded to the GPU only when it is first drawn, so the arrays of chunks that never came into view
 // would stay in memory. Skip frustum culling for the first frame: every new mesh is drawn (and uploaded) once.
 function afterFirst() { this.frustumCulled = true; delete this.onAfterRender; }

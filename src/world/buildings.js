@@ -1,6 +1,6 @@
 // Main-thread manager for building chunks (built in a worker, streamed nearest-first).
 import * as THREE from 'three';
-import { gpuOnly, uploadNextFrame } from './gpuOnly.js';
+import { gpuOnly, uploadNextFrame, lostGeometry } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { makeFacadeMaterial, makeRoofMaterial, makeBalconyMaterial, facadeUniforms } from './buildingMaterials.js';
 
@@ -149,6 +149,21 @@ export class Buildings {
       if (e.detail) e.detail.visible = vis;
       if (e.bars) e.bars.visible = vis;
     }
+  }
+
+  // after a WebGL context loss: chunks uploaded before it have no CPU arrays left to re-upload; free them and let
+  // the streaming rebuild them, nearest first (call from the canvas's webglcontextrestored, before the next frame)
+  rebuildLost() {
+    let n = 0;
+    for (const [id, e] of [...this.chunks]) {
+      const ms = [e.walls, e.roofs, e.detail, e.bars].filter(Boolean);
+      if (!ms.some((m) => lostGeometry(m.geometry))) continue;
+      // no dispose(): its GL buffers died with the old context (deleting them would only raise GL errors)
+      for (const m of ms) this.group.remove(m);
+      this.chunks.delete(id); n++;
+    }
+    this._sx = Infinity;          // re-plan on the next update
+    return n;
   }
 
   // true once everything the camera at its current position needs is built (render harness waits on this)

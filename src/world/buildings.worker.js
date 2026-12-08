@@ -95,6 +95,12 @@ function hash12f(px, py) {
   a = f32(a + d); b = f32(b + d); c = f32(c + d);
   return fr32(f32(f32(a + b) * c));
 }
+function hash11f(p) {
+  let x = fr32(f32(p * K1031));
+  x = f32(x * f32(x + K3333));
+  x = f32(x * f32(x + x));
+  return fr32(x);
+}
 // quad with an explicit normal; the material is double sided, winding only matters for shading consistency
 function quadN(B, A, Bq, C, D, n, uv, ex) {
   const a = B.vert(A[0], A[1], A[2], n[0], n[1], n[2], uv[0], uv[1], ex[0], ex[1], ex[2], ex[3]);
@@ -114,6 +120,7 @@ function sheetRec(id) {
   const nibs = (byte0, n) => { const out = []; for (let j = 0; j < n; j++) { const b = fd[o + byte0 + (j >> 1)]; const c = (j & 1) ? b >> 4 : b & 15; if (c === 15) break; out.push(c); } return out; };
   return {
     id, balc: fd[o + 19] & 3, rail: (fd[o + 19] >> 2) & 7, w2at: (fd[o + 3] >> 3) & 15,
+    awn: fd[o + 27] > 0, awnF: fd[o + 79],
     upper: nibs(28, 16), top: nibs(48, 8), par: fd[o + 59], bw: Math.max(fd[o + 47] / 10, 1.2), winW: fd[o + 52] / 255, gcap: fd[o + 53] / 10,
   };
 }
@@ -176,6 +183,193 @@ function balconies(D, K, p, q, n, len, gref, fh, floors, S, fs, style) {
       if (code === 2) { const x0 = ci * Sa + (Sa - dW) * 0.5; slab(x0 - 0.35, x0 + dW + 0.35, yf, dp0 * 0.85, true); }
       else if (code === 4) { const x0 = ci * Sa + (Sa - dW) * 0.5; slab(x0 - 0.08, x0 + dW + 0.08, yf, 0.22, true); }
     }
+    if (S.awn) awningsOfFloor(D, p, n, tx, tz, len, fi, yf, fhu, floors, row, rowAt, nwin, Sa, dW, dp0, S, fs, style);
+  }
+  function rowAt(f) { return (f === floors - 1 && S.top.length) ? S.top : S.upper; }
+}
+
+// ---- awnings (toldos) ------------------------------------------------------------------------------
+// As they hang in Gavà (Catastro facade photos + Street View): punto-recto awnings over balcony doors, a roller
+// box (cofre) or a bare roll under the slab above, the canvas sloping out to a front bar carried by two arms
+// pivoting on the railing, a valance (faldón) under the bar; rolled up; or dropped straight down in front of a
+// balcony that has another balcony above. Windows get the same kind with the arms on the wall. Which bays carry
+// one and how far it is lowered use the facade shader's per-window hash (float32), so the painted awnings
+// beyond the 3D range sit on the same windows. Fabric = balcony kind 15, hardware = kind 6.
+function awningsOfFloor(D, p, n, tx, tz, len, fi, yf, fhu, floors, row, rowAt, nwin, Sa, dW, dp0, S, fs, style) {
+  const place = (S.awnF & 128) ? (S.awnF >> 2) & 3 : 0;
+  if (place === 3) return;                                 // only shop awnings on this building
+  const dropB = (S.awnF & 16) !== 0;
+  const seedF = fr32(f32(fs)), lenF = f32(len);
+  const off = f32(seedF * f32(311)), fl7 = Math.floor(f32(lenF * 7));
+  const nx = n[0], nz = n[1];
+  const W = (u, w, y) => [p[0] + tx * u + nx * w, y, p[1] + tz * u + nz * w];
+  const yt = yf + 0.12, yr = yt + 1.0, yc = yf + fhu - 0.05;
+  const curH = fhu, wW = Math.min(Math.max(S.winW * Sa, 0.6), 2.4);
+  // runs of continuous-balcony bays on this floor (for the span of each bay's awning)
+  let rs = -1;
+  for (let ci = 0; ci < nwin; ci++) {
+    const code = row[ci % row.length];
+    if (code === 3) { if (rs < 0 || row[(ci - 1) % row.length] !== 3) rs = ci; }
+    else rs = -1;
+    const balc = code === 2 || code === 3 || code === 4;
+    if (balc ? place === 1 : !(code === 1 && place >= 1)) continue;
+    const rnd = hash12f(f32(f32(ci + off) + fl7), f32(f32(fi + off) + fl7));
+    if (hash11f(f32(f32(rnd * f32(37)) + seedF)) >= 0.7) continue;
+    const a = hash11f(f32(rnd * f32(3.7)));                 // how far it is lowered (the painted one uses it too)
+    const b = hash11f(f32(rnd * f32(5.3))), c = hash11f(f32(rnd * f32(8.9))), r = hash11f(f32(rnd * f32(12.7)));
+    let u0, u1, dp;
+    if (code === 3) {
+      let re = ci; while (re + 1 < nwin && row[(re + 1) % row.length] === 3) re++;
+      u0 = Math.max(ci * Sa + 0.04, rs * Sa + 0.14); u1 = Math.min((ci + 1) * Sa - 0.04, (re + 1) * Sa - 0.14); dp = dp0;
+    } else if (code === 2) { const x0 = ci * Sa + (Sa - dW) * 0.5; u0 = x0 - 0.3; u1 = x0 + dW + 0.3; dp = dp0 * 0.85; }
+    else if (code === 4) { const x0 = ci * Sa + (Sa - dW) * 0.5; u0 = x0 - 0.12; u1 = x0 + dW + 0.12; dp = 0.22; }
+    else { const x0 = ci * Sa + (Sa - wW) * 0.5; u0 = x0 - 0.12; u1 = x0 + wW + 0.12; dp = 0; }
+    if (u1 - u0 < 0.5) continue;
+    const above = fi + 1 < floors ? rowAt(fi + 1) : null;
+    const stacked = above && above.length && above[ci % above.length] === code && code !== 4;
+    const head = dp > 0 ? yf + Math.min(2.25, curH - 0.3) : yf + Math.min(0.95 + 1.35, curH - 0.35);
+    awning(D, W, { u0, u1, dp, yt, yr, yc, head, a, b, c, r, stacked, dropB, win: dp === 0 }, style, fs);
+  }
+}
+
+function awning(D, W, A, style, fs) {
+  const { u0, u1, dp, yr, yc, head, a, b, c, r, stacked, dropB, win } = A;
+  const wd = u1 - u0;
+  const hwC = [r * 0.99, 0, style + 6 * 16, fs];
+  // state: 0 rolled up, 1 sloping on its arms, 2 dropped straight down (balconies with a slab above)
+  const pRoll = dropB ? 0.14 : 0.3, pVert = win ? 0 : stacked ? (dropB ? 0.45 : 0.16) : 0;
+  const st = b < pRoll ? 0 : b > 1 - pVert ? 2 : 1;
+  const hv = 0.16 + 0.12 * c;                                 // valance height
+  const boxed = c < 0.62;                                      // roller box (cofre) or a bare roll of canvas
+  const top = win ? head + 0.27 : yc;                          // underside of what it hangs from
+  const fab = (Lf) => [Math.floor(Lf * 20) + r * 0.99, Math.floor(wd * 100) + Math.min(hv, 0.99), style + 15 * 16, fs];
+  // roller: box or roll + end brackets
+  const rollerAt = (w0) => {
+    if (boxed) box(D, W, u0, u1, w0, w0 + 0.19, top - 0.19, top - 0.005, hwC, true);
+    else {
+      roll(D, W, u0 + 0.03, u1 - 0.03, w0 + 0.1, top - 0.1, 0.075, fab(0.5));
+      box(D, W, u0, u0 + 0.03, w0, w0 + 0.17, top - 0.17, top - 0.005, hwC, false);
+      box(D, W, u1 - 0.03, u1, w0, w0 + 0.17, top - 0.17, top - 0.005, hwC, false);
+    }
+  };
+  if (st === 0) {
+    rollerAt(0);
+    const yb = top - (boxed ? 0.19 : 0.17);
+    box(D, W, u0 + 0.01, u1 - 0.01, 0.13, 0.2, yb - 0.05, yb, hwC, false);                 // front bar tucked under
+    if (!boxed || c > 0.4) canvas(D, W, u0 + 0.02, u1 - 0.02, [[0.205, yb - 0.04], [0.205, yb - 0.04 - hv]], 100, fab(0.3));
+    return;
+  }
+  if (st === 2) {
+    // vertical drop in front of the balcony, from a box under the front of the slab above
+    const w0 = dp - 0.24;
+    rollerAt(w0);
+    const y0 = top - 0.17, yb = Math.max(yr - 0.25, y0 - 0.5 - a * (y0 - yr + 0.2));
+    const pts = [[w0 + 0.19, y0], [w0 + 0.2, (y0 + yb) * 0.5], [w0 + 0.21, yb]];
+    canvas(D, W, u0 + 0.02, u1 - 0.02, pts, 0, fab(y0 - yb));
+    box(D, W, u0 + 0.01, u1 - 0.01, w0 + 0.18, w0 + 0.24, yb - 0.05, yb, hwC, false);
+    return;
+  }
+  // sloping: arms pivot on the railing (balcony) or on the wall beside the window
+  rollerAt(0);
+  const R = [0.19, top - 0.18];
+  let Pv, La, th;
+  if (win) { Pv = [0.03, head - 0.45 - 0.25 * c]; La = 0.62 + 0.18 * r; th = (55 + 75 * a) * Math.PI / 180; }
+  else { Pv = [dp - 0.03, yr - 0.04]; La = Math.min(0.95, Math.max(0.55, 0.4 * (yc - yr) + 0.25)); th = ((dropB ? 75 : 38) + (dropB ? 40 : 66) * a) * Math.PI / 180; }
+  let B = [Pv[0] + La * Math.sin(th), Pv[1] + La * Math.cos(th)];
+  if (B[1] > R[1] - 0.28) { B[1] = R[1] - 0.28; }
+  if (B[0] < R[0] + 0.15) B[0] = R[0] + 0.15;
+  // canvas from the roller to the bar, sagging a little in the middle
+  const Lf = Math.hypot(B[0] - R[0], B[1] - R[1]);
+  const pts = [];
+  const NS = 6, sag = 0.022 * Lf + 0.01;
+  for (let k = 0; k <= NS; k++) {
+    const t = k / NS, s = 4 * t * (1 - t) * sag;
+    const nxp = -(B[1] - R[1]) / Lf, nyp = (B[0] - R[0]) / Lf;     // upward normal of the chord
+    pts.push([R[0] + (B[0] - R[0]) * t - nxp * s, R[1] + (B[1] - R[1]) * t - nyp * s]);
+  }
+  canvas(D, W, u0 + 0.02, u1 - 0.02, pts, 0, fab(Lf));
+  // valance under the bar, front bar, arms
+  canvas(D, W, u0 + 0.02, u1 - 0.02, [[B[0] + 0.025, B[1] - 0.01], [B[0] + 0.025, B[1] - 0.01 - hv]], 100, fab(Lf));
+  box(D, W, u0 + 0.01, u1 - 0.01, B[0] - 0.025, B[0] + 0.025, B[1] - 0.045, B[1] + 0.01, hwC, false);
+  for (const ua of [u0 + 0.06, u1 - 0.06]) {
+    beam(D, W, [ua, Pv[0], Pv[1]], [ua, B[0], B[1] - 0.02], 0.018, hwC);
+    box(D, W, ua - 0.04, ua + 0.04, Pv[0] - 0.03, Pv[0] + 0.03, Pv[1] - 0.08, Pv[1] + 0.03, hwC, false);
+  }
+}
+
+// canvas strip across [u0, u1] through the (w, y) points; v = metres along it from v0 (100+ = valance)
+function canvas(D, W, u0, u1, pts, v0, ex) {
+  const N = pts.length;
+  let v = v0;
+  const ids = [];
+  for (let k = 0; k < N; k++) {
+    const pr = pts[Math.max(0, k - 1)], nx = pts[Math.min(N - 1, k + 1)];
+    let dw = nx[0] - pr[0], dy = nx[1] - pr[1];
+    const l = Math.hypot(dw, dy) || 1; dw /= l; dy /= l;
+    // up / outward normal of the canvas (perpendicular to its run, y up)
+    let nw = -dy, ny = dw;
+    if (ny < 0 || (Math.abs(ny) < 1e-3 && nw < 0)) { nw = -nw; ny = -ny; }
+    if (k > 0) v += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    const A = W(u0, pts[k][0], pts[k][1]), Bq = W(u1, pts[k][0], pts[k][1]);
+    const n3 = W(0, nw, 0), o3 = W(0, 0, 0);
+    const nX = n3[0] - o3[0], nZ = n3[2] - o3[2];
+    ids.push(D.vert(A[0], A[1], A[2], nX, ny, nZ, 0, v, ex[0], ex[1], ex[2], ex[3]),
+             D.vert(Bq[0], Bq[1], Bq[2], nX, ny, nZ, u1 - u0, v, ex[0], ex[1], ex[2], ex[3]));
+  }
+  for (let k = 0; k < N - 1; k++) {
+    const a = ids[k * 2], b = ids[k * 2 + 1], c = ids[k * 2 + 3], d = ids[k * 2 + 2];
+    // winding so the front face is the side the normal points to
+    const P0 = D.pos, i3 = (i) => [P0[i * 3], P0[i * 3 + 1], P0[i * 3 + 2]];
+    const A = i3(a), Bq = i3(b), C = i3(c);
+    const ux = Bq[0] - A[0], uy = Bq[1] - A[1], uz = Bq[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    const nn = [D.nrm[a * 3], D.nrm[a * 3 + 1], D.nrm[a * 3 + 2]];
+    if (cx * nn[0] + cy * nn[1] + cz * nn[2] >= 0) D.idx.push(a, b, c, a, c, d); else D.idx.push(a, c, b, a, d, c);
+  }
+}
+
+// axis-aligned box in the facade frame (u along the wall, w out of it, y up)
+function box(D, W, u0, u1, w0, w1, y0, y1, ex, back) {
+  const P = (u, w, y) => W(u, w, y);
+  const o = W(0, 0, 0), e = W(1, 0, 0), m = W(0, 1, 0);
+  const T = [e[0] - o[0], 0, e[2] - o[2]], N = [m[0] - o[0], 0, m[2] - o[2]];
+  const q = (A, Bq, C, Dd, nrm) => quadN(D, A, Bq, C, Dd, nrm, [0, 0, 1, 1], ex);
+  q(P(u0, w1, y0), P(u1, w1, y0), P(u1, w1, y1), P(u0, w1, y1), N);                       // front
+  q(P(u0, w0, y1), P(u1, w0, y1), P(u1, w1, y1), P(u0, w1, y1), [0, 1, 0]);               // top
+  q(P(u0, w0, y0), P(u1, w0, y0), P(u1, w1, y0), P(u0, w1, y0), [0, -1, 0]);              // bottom
+  q(P(u0, w0, y0), P(u0, w1, y0), P(u0, w1, y1), P(u0, w0, y1), [-T[0], 0, -T[2]]);       // ends
+  q(P(u1, w0, y0), P(u1, w1, y0), P(u1, w1, y1), P(u1, w0, y1), T);
+  if (back) q(P(u0, w0, y0), P(u1, w0, y0), P(u1, w0, y1), P(u0, w0, y1), [-N[0], 0, -N[2]]);
+}
+
+// square-section beam between two (u, w, y) points
+function beam(D, W, a, b, r, ex) {
+  const A = W(a[0], a[1], a[2]), B = W(b[0], b[1], b[2]);
+  const d = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+  const l = Math.hypot(d[0], d[1], d[2]) || 1;
+  const o = W(0, 0, 0), e = W(1, 0, 0);
+  let s1 = [e[0] - o[0], 0, e[2] - o[2]];                       // along the wall: perpendicular to an arm in the (w, y) plane
+  const s2 = [d[1] * s1[2] - d[2] * s1[1], d[2] * s1[0] - d[0] * s1[2], d[0] * s1[1] - d[1] * s1[0]].map((x) => x / l);
+  const off = (P, i, j) => [P[0] + (s1[0] * i + s2[0] * j) * r, P[1] + (s1[1] * i + s2[1] * j) * r, P[2] + (s1[2] * i + s2[2] * j) * r];
+  const cs = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+  for (let k = 0; k < 4; k++) {
+    const [i0, j0] = cs[k], [i1, j1] = cs[(k + 1) % 4];
+    const nm = [s1[0] * (i0 + i1) + s2[0] * (j0 + j1), s1[1] * (i0 + i1) + s2[1] * (j0 + j1), s1[2] * (i0 + i1) + s2[2] * (j0 + j1)];
+    const nl = Math.hypot(nm[0], nm[1], nm[2]) || 1;
+    quadN(D, off(A, i0, j0), off(A, i1, j1), off(B, i1, j1), off(B, i0, j0), nm.map((x) => x / nl), [0, 0, 1, l], ex);
+  }
+}
+
+// roll of canvas round the roller (hexagonal prism along u), in the fabric
+function roll(D, W, u0, u1, wc, yc, rad, ex) {
+  const NSd = 6;
+  for (let k = 0; k < NSd; k++) {
+    const a0 = (k / NSd) * Math.PI * 2, a1 = ((k + 1) / NSd) * Math.PI * 2, am = (a0 + a1) * 0.5;
+    const p0 = [wc + Math.cos(a0) * rad, yc + Math.sin(a0) * rad], p1 = [wc + Math.cos(a1) * rad, yc + Math.sin(a1) * rad];
+    const o = W(0, 0, 0), m = W(0, 1, 0);
+    const nW = Math.cos(am), nY = Math.sin(am);
+    const nrm = [(m[0] - o[0]) * nW, nY, (m[2] - o[2]) * nW];
+    quadN(D, W(u0, p0[0], p0[1]), W(u1, p0[0], p0[1]), W(u1, p1[0], p1[1]), W(u0, p1[0], p1[1]), nrm, [0, a0 * rad, u1 - u0, a1 * rad], ex);
   }
 }
 

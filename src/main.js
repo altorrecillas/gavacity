@@ -11,6 +11,7 @@ import { Streets } from './world/streets.js';
 import { Trees, treeUniforms } from './world/trees.js';
 import { Cars } from './world/cars.js';
 import { Props } from './world/props.js';
+import { Landmarks, excludeWalls } from './world/landmarks.js';
 import { FlyCam } from './debug/flycam.js';
 import { TouchPad } from './debug/touchpad.js';
 import { facadeUniforms } from './world/buildingMaterials.js';
@@ -90,6 +91,7 @@ async function boot() {
   const buildings = new Buildings(bpack);
   await buildings.init();
   scene.add(buildings.group);
+  console.info('landmarks: surveyed wall segments replaced', excludeWalls(wpack));
   const streets = new Streets(terrain.near, spack, vpack, wpack, mpack, opack);
   await streets.init();
   scene.add(streets.group);
@@ -105,6 +107,9 @@ async function boot() {
   const props = new Props(ppack, terrain);
   await props.load('assets/models/props.glb');
   scene.add(props.group);
+  // hand-modelled places (world/landmarks/): built near the camera
+  const landmarks = new Landmarks(terrain);
+  scene.add(landmarks.group);
 
   // ambient occlusion on the sky fill (render/ssao.js): every solid, opaque lit material reads it
   const noAO = new Set([buildings.barsMat, streets.fenceMat, water.material, atmo.sky.material]);
@@ -158,7 +163,15 @@ async function boot() {
   // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
   const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
   const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: Math.min(devicePixelRatio, Q.prCap), min: Q.prMin });
-  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor };
+  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor };
+  // a lost WebGL context (GPU reset, driver update, a phone reclaiming memory): three.js restores its own objects
+  // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas: their own
+  // listeners). Registered after the renderer's, so three.js is ready when this runs.
+  canvas.addEventListener('webglcontextlost', () => console.warn('WebGL context lost'));
+  canvas.addEventListener('webglcontextrestored', () => {
+    const nb = buildings.rebuildLost(), ns = streets.rebuildLost();
+    console.info('WebGL context restored: rebuilding', nb, 'building and', ns, 'street chunks');
+  });
   function frame() {
     clock.update();
     const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.1);
@@ -174,6 +187,7 @@ async function boot() {
     streets.update(camera);
     cars.update(camera);
     props.update(camera);
+    landmarks.update(camera);
     treeUniforms.uTime.value = t;
     treeUniforms.uSunDir.value.copy(atmo.sunDir);
     treeUniforms.uSunCol.value.copy(atmo.sun.color).multiplyScalar(atmo.sun.intensity);

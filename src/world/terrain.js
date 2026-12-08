@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { HeightField, footPoly } from './heightfield.js';
 import { NOISE_GLSL } from '../render/glsl.js';
+import { clipUniforms, CLIP_GLSL } from './clip.js';
 
 const TILE = 256;           // metres per tile
 const BASE_CELLS = 64;      // 4 m cells at LOD0
@@ -127,6 +128,7 @@ centroid varying vec2 vCellXZ;
 #endif
 uniform sampler2D hiMap; uniform highp sampler2D hiSlots; uniform float hiOn;
 varying vec2 vTerrainXZ; varying float vTerrainH;
+${CLIP_GLSL}
 ${NOISE_GLSL}
 // clods of soil scattered on smoother earth: per jittered cell (size c, m) a rounded lump of random radius (or none),
 // returns its dome height 0..1; h = the clod's hash, ao = contact shade around the lumps (crevices, undersides)
@@ -156,7 +158,7 @@ float terrainRough = 0.93; float terrainBump = 0.0;
     float det = dot(dpx, r1);
     vec3 grad = sign(det) * (bx * r1 + by * r2);
     if (abs(det) > 1e-12) normal = normalize(abs(det) * normal - grad);
-  }`).replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (footCut) discard;').replace('#include <map_fragment>', /* glsl */`
+  }`).replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (footCut) discard;\n  if (landmarkClip(vec3(vTerrainXZ.x, vTerrainH, vTerrainXZ.y))) discard;').replace('#include <map_fragment>', /* glsl */`
 ${FOOT_TEST}
   vec2 guv = (vTerrainXZ - groundInfo.xy) / groundInfo.zw;
   vec3 gcol = texture2D(groundMap, guv).rgb;
@@ -235,7 +237,7 @@ ${FOOT_TEST}
     };
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, uniforms);
+      Object.assign(sh.uniforms, uniforms, clipUniforms);
       sh.vertexShader = TERRAIN_VERT_PARS + sh.vertexShader
         .replace('#include <beginnormal_vertex>', TERRAIN_VERT_MAIN)
         .replace('#include <begin_vertex>', 'vec3 transformed = vec3(wxz.x, hC - skirt * (1.5 + tile.w * 0.6), wxz.y);');
@@ -247,8 +249,9 @@ ${FOOT_TEST}
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = TERRAIN_VERT_PARS + sh.vertexShader
         .replace('#include <begin_vertex>', TERRAIN_VERT_MAIN + 'vec3 transformed = vec3(wxz.x, hC - skirt * (1.5 + tile.w * 0.6), wxz.y);');
-      sh.fragmentShader = 'centroid varying vec2 vCellXZ; uniform sampler2D footMask; uniform vec4 hInfo;\n' + sh.fragmentShader
-        .replace('#include <clipping_planes_fragment>', FOOT_DISCARD + '\n#include <clipping_planes_fragment>');
+      Object.assign(sh.uniforms, clipUniforms);
+      sh.fragmentShader = 'centroid varying vec2 vCellXZ; uniform sampler2D footMask; uniform vec4 hInfo;\nvarying vec2 vTerrainXZ; varying float vTerrainH;\n' + CLIP_GLSL + sh.fragmentShader
+        .replace('#include <clipping_planes_fragment>', FOOT_DISCARD + '  if (landmarkClip(vec3(vTerrainXZ.x, vTerrainH, vTerrainXZ.y))) discard;\n#include <clipping_planes_fragment>');
     };
     this.lods = [];
     for (let l = 0; l < LODS; l++) {
@@ -340,7 +343,7 @@ ${FOOT_TEST}
     g.computeBoundingSphere();
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 });
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, uniforms);
+      Object.assign(sh.uniforms, uniforms, clipUniforms);
       sh.vertexShader = 'varying vec2 vTerrainXZ; varying float vTerrainH;\n' + sh.vertexShader
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTerrainXZ = position.xz; vTerrainH = position.y;');
       patchFrag(sh, true);

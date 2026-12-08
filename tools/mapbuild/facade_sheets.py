@@ -57,6 +57,80 @@ def letters(s, table, n):
     return out
 
 
+# ---- awnings (toldos): pattern, second colour and where they hang, read from the sheet's notes ----------
+# Texel 19: rgb = second colour (stripes / edge bands), a = pattern (0 solid, 1 stripes, 2 edge bands)
+# | place << 2 (0 balcony doors, 1 windows, 2 both, 3 shops only) | drop << 4 (mostly lowered / vertical) | scallop << 5 | 128.
+# Explicit sheet fields win over the notes: awn2, awn_style, awn_place, awn_drop, awn_scallop.
+AWN_COL = {
+    'white': (238, 235, 227), 'cream': (233, 224, 200), 'ivory': (233, 224, 200), 'beige': (214, 199, 165),
+    'sand': (214, 199, 165), 'tan': (184, 154, 112), 'grey': (164, 165, 162), 'gray': (164, 165, 162),
+    'silver': (184, 186, 184), 'black': (42, 42, 42), 'red': (181, 58, 52), 'burgundy': (116, 40, 46),
+    'maroon': (110, 42, 42), 'wine': (116, 40, 46), 'pink': (217, 160, 160), 'salmon': (222, 150, 120),
+    'orange': (210, 122, 58), 'ochre': (196, 154, 74), 'yellow': (226, 194, 78), 'gold': (208, 168, 80),
+    'green': (46, 122, 85), 'teal': (46, 138, 122), 'turquoise': (58, 154, 144), 'olive': (106, 112, 64),
+    'blue': (61, 94, 150), 'navy': (42, 58, 92), 'brown': (122, 90, 64), 'terracotta': (176, 88, 62),
+}
+_CW = '|'.join(sorted(AWN_COL, key=len, reverse=True))
+
+
+def _lum(c):
+    return (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255
+
+
+def _sat(c):
+    return (max(c) - min(c)) / max(max(c), 1)
+
+
+def awning_style(s):
+    import re
+    awn = hexrgb(s.get('awn'))
+    note = (s.get('notes') or '').lower().replace('gray', 'grey')
+    # the clauses that talk about awnings (a few words either side)
+    clauses = [m.group(0) for m in re.finditer(r'([\w/&-]+[ ,]+){0,6}awnings?([ ,]+[\w/&-]+){0,6}', note)]
+    txt = ' | '.join(clauses)
+    pattern, c2 = 0, None
+    m = re.search(r'awnings? with (?:\w+ )?(%s)[ -](?:vertical )?(?:stripes|trim|bands?|edges?|borders?)' % _CW, txt)
+    if m:
+        pattern, c2 = 2, AWN_COL[m.group(1)]
+    elif 'strip' in txt:
+        pattern = 1
+        m = re.search(r'(%s)(?:[ -]?(?:and|&|/|-)[ -]?)(%s)[ -]+(?:striped|stripes)' % (_CW, _CW), txt)
+        if m:
+            a, b = AWN_COL[m.group(1)], AWN_COL[m.group(2)]
+            # the one further from the sheet's colour is the stripe colour
+            d = lambda c: sum((x - y) ** 2 for x, y in zip(c, awn))
+            c2 = a if d(a) > d(b) else b
+    if pattern == 1 and c2 is None:
+        # "beige striped": two tones of the same colour; "green striped": the colour and white
+        c2 = (238, 234, 224) if (_lum(awn) < 0.55 or _sat(awn) > 0.35) else tuple(int(v * 0.72) for v in awn)
+    win = bool(re.search(r'awnings? over (?:the |both |two |all |most |several |some |its |upper |top |side |first-floor |\w+ ){0,3}windows'
+                         r'|windows? (?:with|under) (?:an? |big |small |\w+ ){0,3}(?:\w+ )?awning|drop awnings? on', txt))
+    place = 1 if (win or s.get('balc') in (None, 'none')) else 0
+    if win and s.get('balc') not in (None, 'none'):
+        place = 2
+    # awnings that only hang over shops / bars on the ground floor (place 3: no awnings on the upper floors)
+    segs = [g for g in re.split(r'[,;.]', note) if 'awning' in g]
+    shop = re.compile(r"shop|\bbar\b(?![ -]*rail)|caf|grocer|bakery|baker|restaurant|\bstores?\b|pharmac|fruit|kiosk|at ground|\bin (?:the |a )?[\w -]*ground[ -]floor|over the ground[ -]floor|"
+                      r"fascia|over (?:the |a |wide |grey |\w+ ){0,3}shutter|showroom|boutique|butcher|market|\bsign\b|porch|over the (?:entrance|door)")
+    if segs and all(shop.search(g) for g in segs) and not win:
+        place = 3
+    drop = bool(re.search(r'lowered|drawn down|\bdrop\b|vertical awn|roll-down|curtain|closing|closed by|hidden behind', txt))
+    scallop = 'scallop' in txt
+    st = s.get('awn_style')
+    if st in ('solid', 'striped', 'bands'):
+        pattern = {'solid': 0, 'striped': 1, 'bands': 2}[st]
+    if s.get('awn2'):
+        c2 = hexrgb(s.get('awn2'))
+    if c2 is None:
+        c2 = (238, 234, 224)
+    pl = s.get('awn_place')
+    if pl in ('balconies', 'windows', 'both', 'shops'):
+        place = {'balconies': 0, 'windows': 1, 'both': 2, 'shops': 3}[pl]
+    if 'awn_drop' in s: drop = bool(s['awn_drop'])
+    if 'awn_scallop' in s: scallop = bool(s['awn_scallop'])
+    return tuple(int(v) for v in c2), pattern | (place << 2) | (16 if drop else 0) | (32 if scallop else 0) | 128
+
+
 def encode(s, bay_w, annotated):
     """Sheet dict -> uint8[16*4]. Ground floors holding shops are taller (up to 4.2 m): texel 13.g carries that
     cap in dm (0 = every floor the same height); the shader and the worker derive the actual heights."""
@@ -73,6 +147,8 @@ def encode(s, bay_w, annotated):
     r[5, :3] = hexrgb(s.get('rail_col'), (34, 34, 36)); r[5, 3] = KIND.get(s.get('kind'), 0)
     if s.get('awn'):
         r[6, :3] = hexrgb(s.get('awn')); r[6, 3] = 1
+        c2, flags = awning_style(s)
+        r[19, :3] = c2; r[19, 3] = flags
     L = letters(up or 'W', UP, 16)
     r[7] = L[:4]; r[8] = L[4:]
     r[9] = letters(s.get('ground') or 'X', GR, 8)
@@ -155,5 +231,7 @@ def synth(key, style, floors, fe):
         s.update(kind='public', upper=pick(['WWWW', 'HH', 'WWW']), ground=pick(['WPWW', 'WWPW', 'VPV']), win_w=0.6, shut_type=pick(['none', 'roller']))
     else:                        # church
         s.update(kind='church', upper='X', ground='XPX', shut_type='none', mat=pick(['stone', 'render']))
+    if s.get('awn'):
+        s['awn_style'] = pick(['solid', 'striped', 'striped'])
     s['floors'] = floors
     return s

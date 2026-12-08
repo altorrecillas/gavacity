@@ -1,6 +1,7 @@
 // Street-level geometry manager: raised sidewalks, curbs, road markings, zebra crossings.
 import * as THREE from 'three';
-import { gpuOnly, uploadNextFrame } from './gpuOnly.js';
+import { clipUniforms, CLIP_GLSL } from './clip.js';
+import { gpuOnly, uploadNextFrame, lostGeometry } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { NOISE_GLSL } from '../render/glsl.js';
 
@@ -10,6 +11,7 @@ const PARS_F = 'flat varying float vKind; varying vec3 vSW; varying vec3 vTint;\
 function makeStreetMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
   m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, clipUniforms);
     sh.vertexShader = PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vKind = kind; vTint = tint * (255.0 / 128.0); vSW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = PARS_F + sh.fragmentShader.replace('#include <map_fragment>', /* glsl */`
   vec3 col; float rough = 0.8;
@@ -65,8 +67,9 @@ function makeStreetMaterial() {
   diffuseColor.rgb = col * col;   // approx sRGB→linear
   float stRough = rough;
 `).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = stRough;');
+    sh.fragmentShader = CLIP_GLSL + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (landmarkClip(vSW)) discard;');
   };
-  m.customProgramCacheKey = () => 'street6';
+  m.customProgramCacheKey = () => 'street7';
   return m;
 }
 
@@ -372,9 +375,9 @@ export class Streets {
     const dx = Math.max(Math.abs(x - (c.x0 + (i + 0.5) * c.size)) - h, 0), dz = Math.max(Math.abs(z - (c.z0 + (j + 0.5) * c.size)) - h, 0);
     return Math.hypot(dx, dz);
   }
-  _drop(id) {
+  _drop(id, dispose = true) {
     const e = this.chunks.get(id);
-    for (const k of ['side', 'curb', 'mark', 'wall', 'fence']) if (e[k]) { this.group.remove(e[k]); e[k].geometry.dispose(); }
+    for (const k of ['side', 'curb', 'mark', 'wall', 'fence']) if (e[k]) { this.group.remove(e[k]); if (dispose) e[k].geometry.dispose(); }
     this.chunks.delete(id);
   }
   // free the chunks left behind and queue the missing ones around (x, z), nearest first
@@ -408,6 +411,16 @@ export class Streets {
     this._cx = p.x; this._cz = p.z;
     if (Math.hypot(p.x - this._sx, p.z - this._sz) > 16) this.requestAll(p.x, p.z);
     for (const e of this.chunks.values()) this._vis(e);
+  }
+  // after a WebGL context loss: free the chunks whose arrays were dropped and rebuild them (see Buildings)
+  rebuildLost() {
+    let n = 0;
+    for (const [id, e] of [...this.chunks]) {
+      if (!['side', 'curb', 'mark', 'wall', 'fence'].some((k) => e[k] && lostGeometry(e[k].geometry))) continue;
+      this._drop(id, false); n++;      // its GL buffers died with the old context
+    }
+    this._sx = Infinity;
+    return n;
   }
   // true once every chunk the camera at its current position needs is built (render harness waits on this)
   idle(camera) {

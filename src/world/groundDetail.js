@@ -31,6 +31,20 @@ export class GroundDetail {
     this.loading = new Map();                  // key -> promise
     this.enabled = true;
     this._pos = new THREE.Vector2();
+    // a lost WebGL context takes the atlas's contents (its CPU copy is gone): re-allocate it and stream the tiles
+    // around the camera again
+    this.lost = false;
+    const cv = renderer.domElement;
+    cv.addEventListener('webglcontextlost', () => { this.lost = true; });
+    cv.addEventListener('webglcontextrestored', () => {
+      this.atlas.image.data = new Uint8Array(S * S * 4).fill(128);
+      this.atlas.needsUpdate = true;
+      this.renderer.initTexture(this.atlas);
+      this.atlas.image.data = null;
+      this.slotData.fill(0); this.slots.needsUpdate = true;
+      this.want.fill(null);
+      this.lost = false;
+    });
   }
 
   update(cx, cz) {
@@ -54,7 +68,7 @@ export class GroundDetail {
       try {
         const blob = await (await fetch(`${this.base}${i}_${j}.webp`)).blob();
         const bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-        if (this.want[s] !== key) { bmp.close(); return; }       // the camera moved on
+        if (this.want[s] !== key || this.lost) { bmp.close(); return; }       // the camera moved on / no context
         const src = new THREE.Texture(bmp);
         src.flipY = false; src.colorSpace = THREE.SRGBColorSpace; src.generateMipmaps = false;
         this._pos.set((((i % N) + N) % N) * PX, (((j % N) + N) % N) * PX);

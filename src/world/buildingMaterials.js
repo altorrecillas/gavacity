@@ -3,6 +3,7 @@
 // fex = (edge length, floor height, style + 16*kind, floors + seed).
 import * as THREE from 'three';
 import { NOISE_GLSL } from '../render/glsl.js';
+import { STREET_REFL } from './streetRefl.js';
 
 export const facadeUniforms = {
   uFacadeTex: { value: null },     // facade sheets (buildings.js)
@@ -146,7 +147,7 @@ const FACADE_MAP_F = /* glsl */`
   int fid = fdId();
   ivec4 T0 = fdT(fid, 0), T1 = fdT(fid, 1), T2 = fdT(fid, 2), T3 = fdT(fid, 3), T4 = fdT(fid, 4), T5 = fdT(fid, 5), T6 = fdT(fid, 6);
   ivec4 T7 = fdT(fid, 7), T8 = fdT(fid, 8), T9 = fdT(fid, 9), T10 = fdT(fid, 10), T11 = fdT(fid, 11), T12 = fdT(fid, 12), T13 = fdT(fid, 13), T14 = fdT(fid, 14);
-  ivec4 T15 = fdT(fid, 15), T16 = fdT(fid, 16), T17 = fdT(fid, 17), T18 = fdT(fid, 18);
+  ivec4 T15 = fdT(fid, 15), T16 = fdT(fid, 16), T17 = fdT(fid, 17), T18 = fdT(fid, 18), T19 = fdT(fid, 19);
   vec3 slabC = T15.a > 0 ? srgb8(T15.rgb) : w2at0(T0) == 7 ? srgb8(T1.rgb) : srgb(vec3(.74,.72,.68));
   int parT = T14.a; vec3 parC = srgb8(T16.rgb);
   vec3 wallC = srgb8(T0.rgb); int fmat = T0.a & 7; int w2at = (T0.a >> 3) & 15;
@@ -187,7 +188,7 @@ const FACADE_MAP_F = /* glsl */`
   else if (w2at == 3) sec = floorIdx > 0.5;
   else if (w2at == 5) sec = floorIdx > 0.5 && (fx < 0.28 || fx > Sa - 0.28);
   else if (w2at == 6) sec = floorIdx > 0.5 && fv < 0.32;
-  else if (w2at == 8) sec = u < 0.55 || u > len - 0.55;
+  else if (w2at == 8) sec = len > 2.5 && (u < 0.55 || u > len - 0.55);   // corner pilasters: not on every 2 m step of a stepped front
   else if (w2at == 9) sec = mod(ci, 2.0) > 0.5 && floorIdx > 0.5;
   vec3 wall = finish(sec ? fmat2 : fmat, sec ? wall2C : wallC, vec2(u, v), seed, detailAA, rough, metal);
   // grime: darker near the ground, streaks under the cornice
@@ -218,7 +219,9 @@ const FACADE_MAP_F = /* glsl */`
     int code = 0;                  // upper: 0 X 1 W 2 B 3 C 4 F 5 L 6 T 7 s 8 H 9 G ; ground: 16 + letter
     float x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0, cellX = fx, rnd = 0.0;
     int signI = -1;
-    if (floorIdx < 0.5 && floors >= 1.0 && street) {
+    // (a short step of a stepped street front, <= 2.5 m, keeps one opening per bay: the slot list is for the whole
+    // frontage and would be squeezed onto every step)
+    if (floorIdx < 0.5 && floors >= 1.0 && street && len > 2.5) {
       // ground floor: slots laid out along the whole wall
       float sumF = 0.0, nflex = 0.0; int cnt = 0;
       for (int j = 0; j < 8; j++) { int c = nib(T9, j); if (c == 15) break; cnt++; float f = slotFixed(c); sumF += f; nflex += f > 0.0 ? 0.0 : 1.0; }
@@ -464,12 +467,18 @@ const FACADE_MAP_F = /* glsl */`
           col = mix(col, srgb(vec3(.09,.09,.1)), g * mix(0.55, 1.0, detailAA));
           if (g > 0.5) { rough = 0.6; metal = 0.3; }
         }
-        // awning (toldo) lowered over a balcony door
-        if (hasAwn && (code == 2 || code == 3) && hash11(rnd * 37.0 + seed) < 0.6) {
+        // awning (toldo) over a balcony door or a window, painted beyond the range of the 3D ones
+        // (buildings.worker.js awningsOfFloor: same hash, so the same windows carry one)
+        int awF = T19.a; int awPl = (awF & 128) != 0 ? (awF >> 2) & 3 : 0;
+        bool awHere = (code >= 2 && code <= 4) ? (awPl == 0 || awPl == 2) : (code == 1 && floorIdx > 0.5 && (awPl == 1 || awPl == 2));
+        if (hasAwn && !balc3d && awHere && hash11(rnd * 37.0 + seed) < 0.7) {
           float ah = wh * (0.35 + 0.4 * hash11(rnd * 3.7));
           if (wc.y > wh - ah) {
-            float stp = step(0.5, fract(wc.x / 0.25));
-            col = mix(awnC, srgb(vec3(.90,.88,.82)), stp * 0.5 * detailAA + 0.2 * (1.0 - detailAA));
+            int pat = (awF & 128) != 0 ? awF & 3 : 1;
+            vec3 c2 = (awF & 128) != 0 ? srgb8(T19.rgb) : srgb(vec3(.90,.88,.82));
+            float sw = 0.085 + 0.04 * hash11(seed * 41.0);
+            float stp = pat == 1 ? step(0.5, fract(wc.x / (2.0 * sw))) : pat == 2 ? step(0.1, min(wc.x, ww - wc.x)) * (1.0 - step(0.32, min(wc.x, ww - wc.x))) : 0.0;
+            col = mix(awnC, c2, stp * detailAA + (pat == 1 ? 0.5 : 0.15) * (1.0 - detailAA));
             col *= 0.75 + 0.25 * smoothstep(wh - ah, wh, wc.y);
             rough = 0.85; metal = 0.0; emis = vec3(0.0);
           }
@@ -497,6 +506,19 @@ const FACADE_MAP_F = /* glsl */`
       col = col * 0.62;
     } else if (ledge > 0.5) {
       col = srgb(vec3(.82,.80,.76));
+    }
+    // rain runoff: dirt washed off each window sill streaks the wall below it, most at the sill ends, fading
+    // over ~0.8 m and broken into vertical runs; older blocks carry more (Street View, Gavà's 1960s-80s blocks)
+    if ((code == 1 || code == 7 || code == 22) && hasOpen && inWin < 0.5 && inFrame < 0.5 && ledge < 0.5 && !party && !revealHit) {
+      float dn = -wc.y - 0.06;
+      if (dn > 0.0 && dn < 1.8) {
+        float ends = max(exp(-pow((wc.x + 0.06) / 0.1, 2.0)), exp(-pow((wc.x - ww - 0.06) / 0.1, 2.0)));
+        float sheet = smoothstep(-0.12, 0.0, wc.x) * smoothstep(-0.12, 0.0, ww - wc.x);
+        float runs = mix(0.5, vnoise(vec2(u * 11.0, v * 0.6) + seed * 13.0 + floorIdx * 3.1), detailAA);   // no shimmer far away
+        float age = 0.45 + 0.55 * hash11(seed * 53.0 + 0.7);
+        float s = (0.25 * sheet + 0.9 * ends) * (0.3 + runs) * exp(-dn / 0.8);
+        col *= 1.0 - 0.55 * age * min(s, 1.0);
+      }
     }
     if (revealHit) { col = revealCol; rough = 0.9; metal = 0.0; emis = vec3(0.0); }
     else if (inWin > 0.5) { col *= glassSh; emis *= mix(1.0, glassSh, 0.5); }
@@ -557,9 +579,10 @@ export function makeFacadeMaterial() {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = facadeRough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = facadeMetal;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += facadeEmis;')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (uDebug > 0.5) gl_FragColor = vec4(uDebug > 1.5 ? vec3(facadeRough, facadeMetal, 0.0) : sqrt(diffuseColor.rgb), 1.0);');
   };
-  m.customProgramCacheKey = () => 'facade10';
+  m.customProgramCacheKey = () => 'facade15';
   return m;
 }
 
@@ -578,7 +601,65 @@ const BALC_MAP_F = /* glsl */`
   float detailAA = 1.0 - smoothstep(0.02, 0.06, pix);
   float rough = 0.85; float metal = 0.0;
   vec3 col;
-  if (kind < 9.5 || kind > 13.5) {
+  if (kind > 14.5) {
+    // awning canvas (toldo): solid, stripes or edge bands from the sheet; u across (m), v down from the roller
+    // (100+ = valance below the front bar); vFEx.x = 20·length + random, vFEx.y = 100·width + valance height
+    ivec4 T6 = fdT(fid, 6), T19 = fdT(fid, 19);
+    vec3 c1 = srgb8(T6.rgb), c2 = srgb8(T19.rgb);
+    int fl = T19.a; int pat = (fl & 128) != 0 ? fl & 3 : (hash11(seed * 5.0) < 0.5 ? 1 : 0);
+    if ((fl & 128) == 0) c2 = dot(c1, vec3(0.33)) > 0.45 ? c1 * 0.62 : srgb(vec3(.93,.92,.88));
+    float ar = fract(vFEx.x), Lf = max(floor(vFEx.x) / 20.0, 0.3);
+    float wdt = floor(vFEx.y) / 100.0, hv = fract(vFEx.y);
+    bool val = v > 99.0; float vv = val ? v - 100.0 : v;
+    float sw = 0.085 + 0.04 * hash11(seed * 41.0);              // stripe width, per building
+    float fx = max(fwidth(u), 1e-4);
+    float m = 0.0;
+    if (pat == 1) {
+      if (hash11(seed * 13.0) < 0.65) {
+        // even block stripes, box-filtered square wave
+        float x = u / (2.0 * sw), dx = fx / (2.0 * sw);
+        float F0 = floor(x - dx * 0.5) * 0.5 + max(fract(x - dx * 0.5) - 0.5, 0.0), F1 = floor(x + dx * 0.5) * 0.5 + max(fract(x + dx * 0.5) - 0.5, 0.0);
+        m = clamp((F1 - F0) / max(dx, 1e-4), 0.0, 1.0);
+      } else {
+        // wide stripe + two pinstripes
+        float f = fract(u / (3.0 * sw));
+        m = step(0.5, f) * (1.0 - step(0.78, f)) + step(0.84, f) * (1.0 - step(0.9, f));
+        m = mix(m, 0.36, smoothstep(0.01, 0.03, fx));
+      }
+    } else if (pat == 2) {
+      // a band of the second colour near each end, with a thin one inside it
+      float e = min(u, wdt - u);
+      m = step(0.1, e) * (1.0 - step(0.32, e)) + step(0.38, e) * (1.0 - step(0.42, e));
+    }
+    col = mix(c1, c2, m);
+    // weathering: sun-bleached on top, water streaks and grime towards the bar, a darker hem at the bar
+    vec3 Vd = normalize(vFWorld - cameraPosition);
+    bool under = dot(Vd, Nw) > 0.0;
+    float lumC = dot(col, vec3(0.3, 0.59, 0.11));
+    if (!under) col = mix(col, vec3(lumC) * 1.08 + 0.02, 0.16 + 0.12 * ar);
+    float streak = vnoise(vec2(u * 7.0 + ar * 30.0, vv * 0.8)) * vnoise(vec2(u * 2.3, 3.0 + ar * 9.0));
+    col *= 1.0 - 0.16 * streak * smoothstep(0.2, 1.0, val ? 1.0 : vv / Lf) - 0.05 * vnoise(vec2(u, vv) * 3.0 + ar * 17.0);
+    col *= 1.0 + 0.035 * sin(u * 900.0) * sin(vv * 900.0) * (1.0 - smoothstep(0.0012, 0.003, fx));     // weave, up close
+    if (val) {
+      // valance: hem along the top, straight or scalloped lower edge with a light binding
+      bool scal = (fl & 32) != 0;
+      float edge = hv;
+      if (scal) { float q = fract(u / 0.24) * 2.0 - 1.0; edge = hv - 0.055 + 0.055 * sqrt(max(1.0 - q * q, 0.0)); }
+      if (vv > edge) discard;
+      col *= 1.0 - 0.12 * (1.0 - step(0.012, vv));
+      if (scal || hash11(ar * 7.0) < 0.35) col = mix(col, c2 == c1 ? srgb(vec3(.93,.92,.88)) : mix(c2, vec3(0.9), 0.2), (1.0 - step(0.018, edge - vv)) * 0.9);
+    }
+    gAwnTrans = 0.25 + 0.4 * lumC;
+    rough = 0.92;
+  } else if (kind > 5.5 && kind < 6.5) {
+    // awning hardware: roller box, front bar, arms (lacquered aluminium: white, grey, bronze or matched)
+    float h = hash11(fract(vFEx.x) * 61.0 + seed);
+    ivec4 T6 = fdT(fid, 6);
+    col = h < 0.55 ? srgb(vec3(.90,.90,.87)) : h < 0.8 ? srgb(vec3(.70,.72,.73)) : h < 0.9 ? srgb(vec3(.25,.22,.19)) : srgb8(T6.rgb) * 0.85;
+    col *= 0.94 + 0.06 * vnoise(vec2(u, v) * 5.0);
+    if (Nw.y < -0.5) col *= 0.8;
+    rough = 0.45; metal = h >= 0.55 && h < 0.8 ? 0.6 : 0.15;
+  } else if (kind < 9.5 || kind > 13.5) {
     // wrought iron: vertical bars every 12 cm (kind 14: roof-terrace railing in the parapet colour), handrail, bottom rail; coverage-filtered + dithered at range
     float sp = 0.12, bw = 0.022 / 0.12;
     float x = u / sp; float fx = max(fwidth(x), 1e-4);
@@ -620,18 +701,31 @@ const BALC_MAP_F = /* glsl */`
   float facadeRough = rough; float facadeMetal = metal; vec3 facadeEmis = vec3(0.0);
 `;
 
+// sunlight through an awning's canvas: seen from below, a sunlit toldo glows in its own colour
+const AWN_LIGHT = /* glsl */`
+float gAwnTrans = 0.0;
+void RE_Direct_Awn( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  if ( gAwnTrans > 0.0 ) reflectedLight.directDiffuse += gAwnTrans * saturate( -dot( geometryNormal, directLight.direction ) ) * directLight.color * BRDF_Lambert( material.diffuseColor );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Awn
+`;
+
 export function makeBalconyMaterial(bars) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, facadeUniforms);
     sh.vertexShader = FACADE_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FACADE_MAIN_V);
     sh.fragmentShader = FACADE_PARS_F + sh.fragmentShader
+      .replace('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + AWN_LIGHT)
       .replace('#include <map_fragment>', BALC_MAP_F)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = facadeRough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = facadeMetal;')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += facadeEmis;');
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += facadeEmis;')
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL);
   };
-  m.customProgramCacheKey = () => 'balc4' + (bars ? 'b' : 's');
+  m.customProgramCacheKey = () => 'balc6' + (bars ? 'b' : 's');
   return m;
 }
 

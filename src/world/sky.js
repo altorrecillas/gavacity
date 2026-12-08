@@ -67,7 +67,12 @@ export class Atmosphere {
     this.shadowRange = opts.shadowRange || 180;
     s.camera.left = -this.shadowRange; s.camera.right = this.shadowRange; s.camera.top = this.shadowRange; s.camera.bottom = -this.shadowRange;
     s.camera.near = 10; s.camera.far = 2500;
-    s.bias = -0.0004; s.normalBias = 0.6;
+    // contact shadows: awnings, balconies, cars and parapets sit 0.2-1.5 m from what they shade; the old
+    // bias -0.0004 (~1 m over the 2490 m depth range) + normalBias 0.6 m erased all of them. A texel is 8.8 cm
+    // on 'high' (360 m / 4096); ~0.7 texel of normal offset is acne-free with PCF even at 8 deg sun (checked
+    // 2026-12-08), and scales with the coarser maps of the low/medium tiers.
+    // bias stays 0: three r186 PCF adds it without the reversed-depth sign flip (only VSM flips it).
+    s.bias = 0; s.normalBias = 0.7 * (2 * this.shadowRange) / s.mapSize.x;
     scene.add(this.sun); scene.add(this.sun.target);
     // sky fill: the physical sky env map is very blue and strong; daylight photos are white-balanced, so the
     // fill is kept low and nearly neutral (shadows stay cool, sunlit asphalt keeps its warm ortho colour)

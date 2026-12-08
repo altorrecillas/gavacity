@@ -6,7 +6,8 @@ Source: OpenStreetMap (ODbL) street names (highway ways with name=*), Catastro f
 What hangs where follows Street View captures of the corners (2026, tools/review/scripts/corner_poses.py):
   - Gavà: a red enamel-style plate (white rim, "Carrer de" small over the name in capitals), about 0.56 x 0.28 m,
     on the corner building's facade some 0.3 m from its edge, its centre at 2.75 m; where the house stands back
-    behind a garden, on the garden wall or fence at the corner, near its top.
+    behind a garden, on the garden wall at the corner, its top just under the coping (walls lower than 0.75 m
+    over the street are skipped).
   - Viladecans: a navy plate, about 0.5 x 0.38 m, "Carrer" over "dels Pensaments" centred in white, a white strip
     with the town's mark at the foot; on facades and garden walls alike.
   - every street is named on each side at each junction, on the facade that runs along it near the corner; the
@@ -37,8 +38,8 @@ FACADE_Y = 2.75            # plate centre over the sidewalk on a facade
 POST_Y = 2.35              # plate centre on a corner post
 REACH = 14.0               # street centreline to the facade / wall, m
 STEP = 0.5
-WALL_KINDS = (0, 1, 2, 3)  # wall, tàpia, retaining, fence (walls pack types)
-WALL_THICK = {0: 0.25, 1: 0.35, 2: 0.4, 3: 0.0}   # as drawn (src/world/streets.worker.js THICK): the plate hangs on the face
+WALL_KINDS = (0, 1, 3)     # wall, tàpia, fence (walls pack types; retaining walls have their own top)
+WALL_THICK = {0: 0.25, 1: 0.35, 3: 0.0}   # as drawn (src/world/streets.worker.js THICK): the plate hangs on the face
 
 
 def split_name(name):
@@ -50,8 +51,11 @@ def split_name(name):
     return m.group(1), m.group(2)
 
 
-def place(O, bpolys, btree, sw, asph, walls, rng, log=print):
-    """walls: the walls pack (pack.load) or None. Returns (props, names)."""
+PLATE_H = {0: 0.28, 1: 0.38, 2: 0.31}       # per style (src/world/streetNames.js PLATE)
+
+
+def place(O, bpolys, btree, sw, asph, walls, tsample, rng, log=print):
+    """walls: the walls pack (pack.load) or None; tsample(x, z): the game's terrain height. Returns (props, names)."""
     stats = collections.Counter()
     towns = [(t.get('name'), prep(g)) for _, t, g in O.areas(lambda t: t.get('boundary') == 'administrative' and t.get('admin_level') == '8')]
 
@@ -200,8 +204,18 @@ def place(O, bpolys, btree, sw, asph, walls, rng, log=print):
                 axis = a if a[0] > 0 or (a[0] == 0 and a[1] > 0) else (-a[0], -a[1])
                 side = 1 if (p[0] * axis[1] - p[1] * axis[0]) > 0 else -1
                 hd = math.atan2(p[0], -p[1])
-                y = FACADE_Y if kind == 'b' else min(max(top - 0.3, 0.45), 2.4)
-                cand.append((s0, corner, (nm, side), (wx, wz, hd, kind, y, 0.14 if sw.contains(Point(ox, oz)) else 0.0)))
+                if kind == 'b':
+                    y, dy = FACADE_Y, (0.14 if sw.contains(Point(ox, oz)) else 0.0)
+                else:
+                    # a garden wall: just under its coping, which the game draws at the lower ground beside the wall
+                    # + its height (src/world/streets.worker.js); y is then the plate's top over the street side
+                    g_in, g_out = (float(v) for v in tsample([wx + p[0] * 0.6, wx - p[0] * 0.6], [wz + p[1] * 0.6, wz - p[1] * 0.6]))
+                    g0 = float(tsample([wx], [wz])[0])
+                    y, dy = min(g_in, g_out) + top - 0.04 - g0, 0.0
+                    if y < 0.75:
+                        stats['garden wall too low for a plate'] += 1
+                        continue
+                cand.append((s0, corner, (nm, side), (wx, wz, hd, kind, y, dy)))
         # each street side named once, spread over the corners: first one plate per corner (nearest first), then
         # the sides still unnamed on corners that already carry one
         cand.sort(key=lambda c: c[0])
@@ -237,6 +251,9 @@ def place(O, bpolys, btree, sw, asph, walls, rng, log=print):
                 out.append((wx, wz, hd, 'name_post', 0.0, dy))
                 out.append((wx - fx * 0.032, wz - fz * 0.032, hd, TYPES[st], prm, dy + (y - FACADE_Y)))
                 out.append((wx + fx * 0.032, wz + fz * 0.032, hd + math.pi, TYPES[st], prm, dy + (y - FACADE_Y)))
+            elif kind == 'w':
+                cy = min(y - PLATE_H[st] / 2, 2.4)            # centre: the plate's top at the coping
+                out.append((wx, wz, hd, TYPES[st], prm, dy + (cy - FACADE_Y)))
             else:
                 out.append((wx, wz, hd, TYPES[st], prm, dy + (y - FACADE_Y)))
             stats[f'plate on {dict(b="facade", w="wall", post="post")[kind]} ({tw})'] += 1
