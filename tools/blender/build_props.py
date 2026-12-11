@@ -155,7 +155,8 @@ def loft(name, mname, rings, cap_bottom=True, cap_top=True):
 def container(lod):
     """Side-loading 3.2 m3 container as in Gavà (AMB): a dark grey body that widens upwards, with rounded
     corners, a domed lid in the colour of its fraction overhanging it, a pedal and a recessed front panel.
-    Front (+X) faces the street; Y runs along the curb."""
+    Front (+X: pedal, opening) faces the pavement, the plain back the traffic (Street View; the map build turns
+    each unit so); Y runs along the curb."""
     n = 3 if lod == 0 else 1
     W0, D0, W1, D1, zb, zt = 1.70, 1.16, 1.80, 1.32, 0.09, 1.50
     P = [loft('body', 'plastic', [(zb, rrect(0, 0, D0 / 2, W0 / 2, 0.12, n)),

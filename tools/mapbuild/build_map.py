@@ -2385,7 +2385,11 @@ def step_cars():
             log('ortho cars', len(OC), 'added', nadd, dict(why))
         with open(vfile, 'wb') as fh:
             pickle.dump((vlist, rng.bit_generator.state), fh)
-    out = []
+    import shapely
+    from shapely.prepared import prep as _prep
+    from shapely.geometry import LineString as _LS, Polygon as _Poly
+    from scipy.spatial import cKDTree as _KD2
+    out, meta = [], []
     par_runs = collections.defaultdict(list)       # (road, side) -> along-positions of parallel-parked cars
     stats = collections.Counter()
     # Cars park against the game's own curb: the edge of the asphalt (sidewalks, medians, islands). Each detection is
@@ -2395,14 +2399,33 @@ def step_cars():
     # in junctions and within 5 m of them, on a zebra crossing, in the travel lanes. The detections include cars that
     # were driving or waiting when the LiDAR and the ortho were flown: whatever stands off the curb goes, unless it
     # sits side by side with others (an informal car park on a paved lot)
-    from shapely.prepared import prep as _prep
-    from shapely.geometry import LineString as _LS
-    from scipy.spatial import cKDTree as _KD2
     VPk = pack.load(os.path.join(OUT, 'vectors.bin.gz'))
-    jn = VPk['arrays']['junctions'].reshape(-1, 2)
-    cr = VPk['arrays']['crossings'].reshape(-1, 6)[:, :2]
-    jtree, ctree = _KD2(jn), _KD2(cr)
+    # junctions: where three or more carriageway arms meet. A node where one OSM way merely continues into the next
+    # is no junction (the old rule took every shared node and cleared the parking around it)
+    deg = collections.Counter()
+    for ln, cls, w, fl in roads:
+        cs = list(ln.coords)
+        for k_, c_ in enumerate(cs):
+            deg[(round(c_[0], 2), round(c_[1], 2))] += 1 if k_ in (0, len(cs) - 1) else 2
+    jn = np.array([k_ for k_, n_ in deg.items() if n_ >= 3], np.float64).reshape(-1, 2)
+    log('junctions (3+ arms)', len(jn), 'shared way nodes', len(VPk['arrays']['junctions']) // 2)
+    jtree = _KD2(jn)
+
+    def obox(x, z, hd, L, W):
+        c, s = math.cos(hd), math.sin(hd)
+        return _Poly([(x + c * a - s * b, z + s * a + c * b) for a, b in ((-L / 2, -W / 2), (L / 2, -W / 2), (L / 2, W / 2), (-L / 2, W / 2))])
+    # painted crossings as rectangles: 4 m of stripes along the road (+0.5 m clear each side), across all of it
+    CRr = VPk['arrays']['crossings'].reshape(-1, 6)
+    crp = [obox(c[0], c[1], c[2], c[5] + 1.0, c[3] + 2.0) for c in CRr]
+    crtree = STRtree(crp)
+    with open(os.path.join(CACHE, 'catastro.pkl'), 'rb') as fh:
+        bpolys = [p_['poly'] for p_ in pickle.load(fh)[0]]
+    btree = STRtree(bpolys)
+
+    def hits(f, polys, tree, amin):
+        return any(polys[q].intersection(f).area > amin for q in tree.query(f))
     asph_p, sw_p = _prep(G['asphalt']), _prep(G['sidewalk'])
+    shapely.prepare(G['asphalt'])
     kpieces = []
     for poly in osmmod.polys_of(G['asphalt']):
         for r_ in [poly.exterior, *poly.interiors]:
@@ -2412,13 +2435,11 @@ def step_cars():
                     kpieces.append(_LS(cs[i0:i0 + 49]))
     ktree = STRtree(kpieces)
     wrap = lambda a: ((a + math.pi / 2) % math.pi) - math.pi / 2      # axis angle in [-pi/2, pi/2)
-    D = []
-    for x, z, ang, Lc, h, src, rgb in vlist:
+
+    def curb_at(x, z):
+        """Nearest curb: the point below (x, z) on it, normal into the road, tangent (road on its left), lateral
+        distance of (x, z) into the road."""
         p = Point(x, z)
-        d = dict(x=x, z=z, ang=ang, L=Lc, h=h, src=src, rgb=rgb)
-        D.append(d)
-        if ptree is not None and any(park_polys[j].contains(p) for j in ptree.query(p)):
-            d['kind'] = 'lot'; continue
         pc = kpieces[ktree.nearest(p)]
         sk = pc.project(p); kp = pc.interpolate(sk)
         a_ = pc.interpolate(max(0.0, sk - 2.0)); b_ = pc.interpolate(min(pc.length, sk + 2.0))
@@ -2426,14 +2447,199 @@ def step_cars():
         ux, uz = -tz / tl, tx / tl                                     # curb normal, into the road
         if not asph_p.contains(Point(kp.x + ux * 0.6, kp.y + uz * 0.6)):
             ux, uz = -ux, -uz
-        tx, tz = uz, -ux                                               # curb tangent, road on its left
+        tx, tz = uz, -ux
         lat, along = (x - kp.x) * ux + (z - kp.y) * uz, (x - kp.x) * tx + (z - kp.y) * tz
+        return kp.x + tx * along, kp.y + tz * along, ux, uz, tx, tz, lat
+
+    def across(qx, qz, ux, uz, maxd=40.0):
+        """Asphalt straight across the road from a curb point (to the far curb, median or island)."""
+        d_ = np.arange(0.3, maxd, 0.25)
+        o_ = np.nonzero(~shapely.contains_xy(G['asphalt'], qx + ux * d_, qz + uz * d_))[0]
+        return float(d_[o_[0]]) if len(o_) else maxd
+
+    def nd_under(x, z, hd, Lc):
+        c, s = math.cos(hd), math.sin(hd)
+        a, b = np.meshgrid(np.linspace(-Lc / 2 + 0.3, Lc / 2 - 0.3, 9), np.linspace(-0.7, 0.7, 4))
+        j, i = LID.ij((x + c * a - s * b).ravel(), (z + s * a + c * b).ravel())
+        j = np.clip(j, 0, LID.H - 1); i = np.clip(i, 0, LID.W - 1)
+        return np.nan_to_num(np.asarray(LID.dsm[j, i], np.float32) - np.asarray(LID.dtm[j, i], np.float32))
+    dropped = []                                  # (x, z, heading, length, reason) for tools/review QA sheets
+    import marks as _mk
+    _OTc = _mk.Tiles(RAW) if os.path.isdir(os.path.join(RAW, 'orto10')) else None
+
+    def photo_stats(x, z, hd, Lc):
+        """10 cm ortho (2020) over a car footprint: share of foliage-green pixels, luminance std (texture)."""
+        if _OTc is None:
+            return 0.0, 40.0
+        c, s = math.cos(hd), math.sin(hd)
+        a, b = np.meshgrid(np.linspace(-Lc / 2 + 0.2, Lc / 2 - 0.2, 16), np.linspace(-0.75, 0.75, 8))
+        X = (x + c * a - s * b).ravel(); Z = (z + s * a + c * b).ravel()
+        px = []
+        for X_, Z_ in zip(X, Z):
+            i, j = int(math.floor(X_ / 100)), int(math.floor(Z_ / 100))
+            t = _OTc.get(i, j)
+            if t is not None:
+                px.append(t[min(999, int((Z_ - j * 100) / 0.1)), min(999, int((X_ - i * 100) / 0.1))])
+        if not px:
+            return 0.0, 40.0
+        px = np.array(px, np.float32)
+        return float(((px[:, 1] > px[:, 0] + 8) & (px[:, 1] > px[:, 2] + 5)).mean()), float(px.mean(1).std())
+    # --- "battery rows" of the photo that are a parallel row merged with a tree crown or its shadow. The ortho
+    # splits a 3.6-5.6 m wide vehicle blob into cars across it at a 2.5 m pitch (marks.tile_cars); in Gavà's
+    # tree-lined streets that blob is mostly the parked cars plus the crown beside them. A row whose cars would not
+    # leave a 3 m lane, or whose footprint lies under 2022 crowns, is rebuilt as parallel cars (one per 5 m) on the
+    # long edge of the blob the LiDAR sees clear of crowns; the rest of the photo's cars are then filtered below.
+    oi = [k for k, v in enumerate(vlist) if v[5] == 1]
+    gpar = {k: k for k in oi}
+    def gfind(k):
+        while gpar[k] != k:
+            gpar[k] = gpar[gpar[k]]; k = gpar[k]
+        return k
+    if oi:
+        okd_ = _KD2(np.array([vlist[k][:2] for k in oi]))
+        for a_, b_ in okd_.query_pairs(3.0):
+            A, B = vlist[oi[a_]], vlist[oi[b_]]
+            if abs(A[2] - B[2]) < 0.01 and abs(A[3] - B[3]) < 0.01:
+                dx, dz = B[0] - A[0], B[1] - A[1]
+                if 2.0 < abs(-dx * math.sin(A[2]) + dz * math.cos(A[2])) < 3.0 and abs(dx * math.cos(A[2]) + dz * math.sin(A[2])) < 0.3:
+                    gpar[gfind(oi[a_])] = gfind(oi[b_])
+    groups = collections.defaultdict(list)
+    for k in oi:
+        groups[gfind(k)].append(k)
+    rstat, gone, added = collections.Counter(), set(), []
+    for mem in groups.values():
+        if len(mem) < 2:
+            continue
+        P_ = np.array([vlist[k][:2] for k in mem]); a0 = vlist[mem[0]][2]; L0 = vlist[mem[0]][3]
+        cx_, cz_ = P_.mean(0)
+        rx, rz = -math.sin(a0), math.cos(a0)                     # along the row
+        sv = (P_[:, 0] - cx_) * rx + (P_[:, 1] - cz_) * rz
+        crown = float(np.mean([(nd_under(vlist[k][0], vlist[k][1], a0, L0) > 3.0).mean() for k in mem]))
+        kx, kz, ux, uz, tx, tz, lat = curb_at(cx_, cz_)
+        if crown < 0.3 and across(kx, kz, ux, uz) - (L0 + 0.2) >= 3.0:
+            rstat['battery row kept'] += 1; continue
+        gone.update(mem)
+        s0, s1 = float(sv.min()) - 1.25, float(sv.max()) + 1.25
+        n_ = max(1, int(round((s1 - s0) / 5.0)))
+        cols = [vlist[k][6] for k in mem if not (((vlist[k][6] >> 8) & 255) > ((vlist[k][6] >> 16) & 255) + 6)]
+        made = 0
+        # the cars lie along one long edge of the blob, in a parking lane (within 2.6 m of a curb): the edge where
+        # the photo shows the texture of car bodies (glass, tyres, glints: luminance std 30+) rather than foliage or
+        # the flat shade of a crown over asphalt (crowns may overhang parked cars, so the 2022 crown does not decide)
+        ar = math.atan2(rz, rx)
+        best = None
+        for sg in (1.0, -1.0):
+            off = sg * max(0.0, (L0 - 0.3) / 2 - 0.95)               # 0.95 m inside the blob's long edge
+            ex, ez = cx_ + math.cos(a0) * off, cz_ + math.sin(a0) * off
+            spots = [(ex + rx * (s0 + (q + 0.5) * (s1 - s0) / n_), ez + rz * (s0 + (q + 0.5) * (s1 - s0) / n_)) for q in range(n_)]
+            lat_s = curb_at(ex, ez)[6]
+            st_ = [photo_stats(x_, z_, ar, 4.2) for x_, z_ in spots]
+            gf = float(np.mean([q[0] for q in st_])); tx_ = float(np.mean([q[1] for q in st_]))
+            if -0.5 < lat_s < 2.6 and gf < 0.35 and tx_ >= 30 and (best is None or tx_ > best[0]):
+                best = (tx_, spots)
+        for spots in ([best[1]] if best else []):
+            for q, (x_, z_) in enumerate(spots):
+                added.append((x_, z_, ar, float(rng.uniform(3.9, 4.6)), 1.7 if rng.random() < 0.22 else 1.45, 1, int(cols[q % len(cols)]) if cols else 0))
+                made += 1
+        rstat['merged row rebuilt as parallel' if made else 'merged row: crowns on both edges, dropped'] += 1
+    vlist = [v for k, v in enumerate(vlist) if k not in gone] + added
+    log('photo battery rows', dict(rstat), 'cars from rebuilt rows', len(added))
+    # --- detections the 2022 LiDAR contradicts. The 2020 ortho reads tree crowns, clipped hedges and their shadows
+    # beside a row of parked cars as more cars (often as a "battery row" 4-5 m deep). Where a crown covers the
+    # footprint in 2022 no car could show on the photo either (the "car" is the crown); tall mixed returns
+    # (std > 1.4 m) are a tree or a hedge, never a car body; and no Gavà car is foliage green.
+    vstat, vkeep = collections.Counter(), []
+    for v in vlist:
+        if v[5] == 1:
+            nd = nd_under(v[0], v[1], v[2], v[3])
+            r_, g_, b_ = (int(v[6]) >> 16) & 255, (int(v[6]) >> 8) & 255, int(v[6]) & 255
+            # under a 2022 crown the LiDAR only sees leaves (high, mixed returns). A light or vivid car body lying in
+            # the parking lane along the curb is a car seen through the edge of the crown (Gavà's plane-tree streets);
+            # anything else there is the crown, its shadow or a hedge
+            kx_, kz_, ux_, uz_, tx_, tz_, lat_ = curb_at(v[0], v[1])
+            lane_ = 0.2 < lat_ < 2.6 and abs(wrap(v[2] - math.atan2(tz_, tx_))) < math.radians(20) and \
+                ((r_ + g_ + b_) / 3 >= 150 or max(r_, g_, b_) - min(r_, g_, b_) >= 60)     # white / silver, or a strong paint colour
+            why_ = 'foliage green' if g_ > r_ + 6 and g_ > b_ + 2 else None if lane_ else \
+                'under a crown in 2022' if (nd > 3.0).mean() > 0.4 else 'tree / hedge returns' if float(np.std(nd)) > 1.4 else None
+            if why_:
+                vstat[why_] += 1; dropped.append((v[0], v[1], v[2], v[3], why_)); continue
+        vkeep.append(v)
+    log('ortho detections dropped', dict(vstat), 'kept', len(vkeep), 'of', len(vlist))
+    vlist = vkeep
+
+    # --- waste containers (2022 LiDAR rows with a flat 1.4-2.0 m top). In Gavà they stand in the parking lane
+    # against the curb, long side along it, the user's side (pedal, lid) towards the pavement and the plain back
+    # to the traffic (Street View 2022-26). A "row" in a traffic lane, on a motorway or crosswise to the curb is a
+    # vehicle the flat-top test took for bins.
+    with open(os.path.join(CACHE, 'containers.pkl'), 'rb') as fh:
+        cont = pickle.load(fh)
+    cstat, CU = collections.Counter(), []
+    for row, (x, z, ang, units) in enumerate(cont):
+        units = int(min(units, 7)); p = Point(x, z)
+        j = rtree.nearest(p); ln, cls, w, fl = roads[j]
+        if cls in (1, 2) and ln.distance(p) < w / 2 + 4.0:
+            cstat['row on a motorway (vehicle)'] += 1; continue
+        in_lot = ptree is not None and any(park_polys[q].contains(p) for q in ptree.query(p))
+        kx, kz, ux, uz, tx, tz, lat = curb_at(x, z)
+        if not in_lot and lat > 2.6:
+            cstat['row in a lane (vehicle)'] += 1; continue
+        if units >= 2 and not in_lot and abs(wrap(ang - math.atan2(tz, tx))) > math.radians(30):
+            cstat['row across the curb (vehicle)'] += 1; continue
+        # the whole row shares the curb line at its centre (a unit reaching past a corner would turn with it)
+        road_side = not in_lot and lat > -0.4
+        if in_lot:
+            ax_, az_, bx_, bz_, hd_ = math.cos(ang), math.sin(ang), x, z, ang - math.pi / 2
+        else:
+            ax_, az_, hd_ = tx, tz, math.atan2(-uz, -ux)
+            bx_, bz_ = (kx + ux * 0.88, kz + uz * 0.88) if road_side else (x, z)     # 0.2 m off the curb
+        for k in range(units):
+            off = (k + 0.5) * 1.95 - units * 1.95 / 2
+            px, pz = bx_ + ax_ * off, bz_ + az_ * off
+            if road_side:
+                lat2 = curb_at(px, pz)[6]
+                if not (0.62 < lat2 < 1.6):                      # its body (1.32 m deep) clear of the curb
+                    cstat['unit past the end of the curb'] += 1; continue
+                ln2, cls2, w2, fl2 = roads[rtree.nearest(Point(px, pz))]
+                if len(jn) and jtree.query_ball_point((px, pz), w2 / 2 + 1.0):
+                    cstat['unit in a junction'] += 1; continue
+            f = obox(px, pz, hd_, 1.32, 1.80)
+            if hits(f, crp, crtree, 0.1):
+                cstat['unit on a crossing'] += 1; continue
+            if hits(f, bpolys, btree, 0.2):
+                cstat['unit in a building'] += 1; continue
+            CU.append([px, pz, hd_, row, k, units])
+    if CU:
+        ck = np.ones(len(CU), bool)
+        for a_, b_ in sorted(_KD2(np.array([c[:2] for c in CU])).query_pairs(1.6)):
+            if ck[a_] and ck[b_]:
+                ck[b_] = False
+        cstat['unit doubled'] += int((~ck).sum())
+        CU = [c for c, k_ in zip(CU, ck) if k_]
+    log('containers placed', len(CU), 'of', int(sum(min(int(u), 7) for u in cont[:, 3])) if len(cont) else 0, dict(cstat))
+    with open(os.path.join(CACHE, 'containers_placed.pkl'), 'wb') as fh:
+        pickle.dump(CU, fh)
+    cfeet = [obox(c[0], c[1], c[2], 1.32, 1.80) for c in CU]
+    cftree = STRtree(cfeet) if cfeet else None
+
+    D = []
+    for x, z, ang, Lc, h, src, rgb in vlist:
+        p = Point(x, z)
+        d = dict(x=x, z=z, ang=ang, L=Lc, h=h, src=src, rgb=rgb)
+        D.append(d)
+        if ptree is not None and any(park_polys[j].contains(p) for j in ptree.query(p)):
+            d['kind'] = 'lot'; continue
+        kx, kz, ux, uz, tx, tz, lat = curb_at(x, z)
         rel = wrap(ang - math.atan2(tz, tx))
-        d.update(kx=kp.x + tx * along, kz=kp.y + tz * along, ux=ux, uz=uz, tx=tx, tz=tz, lat=lat, rel=rel)
+        d.update(kx=kx, kz=kz, ux=ux, uz=uz, tx=tx, tz=tz, lat=lat, rel=rel)
         if lat < -1.4:
             d['kind'] = 'sidewalk' if sw_p.contains(p) else 'free'
         else:
             d['kind'] = 'parallel' if abs(rel) < math.radians(30) else 'angled'
+            d['W'] = across(kx, kz, ux, uz)
+    # every vehicle the 2020 ortho saw (before any filter): how each curb was parked, for lone angled detections
+    ofile_ = os.path.join(CACHE, 'ortho_cars.npy')
+    OCa = np.load(ofile_).astype(np.float64) if os.path.exists(ofile_) else np.zeros((0, 8))
+    okd = _KD2(OCa[:, :2]) if len(OCa) else None
     # rows of angled cars: neighbours within 4 m on the same curb share one angle
     idx = [i for i, d in enumerate(D) if d['kind'] == 'angled']
     par = list(range(len(D)))
@@ -2454,17 +2660,58 @@ def step_cars():
         if len(mem) >= 2:
             sg = 1.0 if sum(1 if D[i]['rel'] > 0 else -1 for i in mem) >= 0 else -1.0
             med = math.degrees(float(np.median([abs(D[i]['rel']) for i in mem])))
-            med = 90.0 if med >= 76 else 5.0 * round(med / 5.0)
-            for i in mem:
-                D[i]['ra'] = math.radians(sg * med)
+            # painted bays run at 45, 60 or 90°; a row reading under 40° is a parallel row seen askew
+            if med < 40:
+                for i in mem:
+                    D[i]['kind'] = 'parallel'
+                stats['row at <40° made parallel'] += 1
+                continue
+            med = 90.0 if med >= 70 else 60.0 if med >= 52 else 45.0
             stats['angled rows'] += 1
         else:
             r_ = math.degrees(abs(D[mem[0]]['rel']))
-            D[mem[0]]['ra'] = math.copysign(math.radians(90 if r_ >= 70 else 60 if r_ >= 52 else 45), D[mem[0]]['rel'])
-    # cars standing side by side with two others (rows in a paved, untagged lot) keep their pose
+            if r_ < 40:
+                D[mem[0]]['kind'] = 'parallel'; stats['single at <40° made parallel'] += 1; continue
+            # bays come in rows. A lone angled detection (no angled car 4-8 m along the same curb) is checked against
+            # how the 2020 photo saw that curb within 12 m: any car there at 40° or more → bays, it keeps its angle;
+            # only parallel ones (2+) → a parallel car whose blob ran into a bin, a bush or the next car. With no
+            # evidence, near-perpendicular (55°+) reads as a battery bay and the rest as parallel.
+            A = D[mem[0]]
+            if not any(D[idx[q]]['ux'] * A['ux'] + D[idx[q]]['uz'] * A['uz'] > 0.8 and idx[q] != mem[0]
+                       for q in kd.query_ball_point((A['x'], A['z']), 8.0)):
+                th_ = math.atan2(A['tz'], A['tx']); n_ang = n_par = 0
+                for q in (okd.query_ball_point((A['x'], A['z']), 12.0) if okd is not None else ()):
+                    lat_o = (OCa[q, 0] - A['kx']) * A['ux'] + (OCa[q, 1] - A['kz']) * A['uz']
+                    if lat_o < -1.0 or lat_o > 6.0 or math.hypot(OCa[q, 0] - A['x'], OCa[q, 1] - A['z']) < 2.0:
+                        continue
+                    r_o = abs(wrap(float(OCa[q, 2]) - th_))
+                    n_ang += r_o >= math.radians(40); n_par += r_o < math.radians(25)
+                if n_ang == 0 and (n_par >= 2 or r_ < 55):
+                    A['kind'] = 'parallel'; stats['lone angled car made parallel'] += 1
+                    dropped.append((A['x'], A['z'], A['ang'], A['L'], 'kept: lone angled made parallel')); continue
+                stats['lone angled car kept (bays on the photo)' if n_ang else 'lone angled car kept (55°+)'] += 1
+            sg = math.copysign(1.0, D[mem[0]]['rel'])
+            med = 90 if r_ >= 70 else 60 if r_ >= 52 else 45
+        ra = math.radians(sg * med)
+        # battery / angled bays need their depth plus a 3 m lane: a "row" that would fill the street is a parallel
+        # row merged with a crown or a hedge on the photo, or the cars on both curbs of a narrow street
+        Lm = float(np.median([D[i]['L'] for i in mem]))
+        reach = Lm * abs(math.sin(ra)) + 1.85 * abs(math.cos(ra)) + 0.2
+        if float(np.median([D[i]['W'] for i in mem])) - reach < 3.0:
+            for i in mem:
+                D[i]['kind'] = 'parallel'; D[i]['conv'] = True
+            stats['angled rows too deep for the street, made parallel'] += 1
+            continue
+        for i in mem:
+            D[i]['ra'] = ra
+    # cars standing side by side with two others (rows in a paved, untagged lot) keep their pose, unless they stand in
+    # a mapped carriageway (a queue at the lights)
     allp = _KD2(np.array([(d['x'], d['z']) for d in D])) if D else None
     def lotlike(i):
         d = D[i]; ca, sa = math.cos(d['ang']), math.sin(d['ang']); n = 0
+        p = Point(d['x'], d['z']); ln, cls, w, fl = roads[rtree.nearest(p)]
+        if ln.distance(p) < w / 2 + 0.5:
+            return False
         for k in allp.query_ball_point((d['x'], d['z']), 2.9):
             e = D[k]
             if k != i and abs((e['x'] - d['x']) * ca + (e['z'] - d['z']) * sa) < 1.2 and abs(wrap(e['ang'] - d['ang'])) < 0.35:
@@ -2474,6 +2721,7 @@ def step_cars():
         x, z, ang, Lc, h, src, rgb = d['x'], d['z'], d['ang'], d['L'], d['h'], d['src'], d['rgb']
         heading = ang if rng.random() < 0.5 else ang + math.pi
         kind = d['kind']
+        reach = None
         if kind == 'sidewalk':
             stats['on the sidewalk'] += 1; continue
         if kind in ('parallel', 'angled'):
@@ -2481,6 +2729,8 @@ def step_cars():
             th = math.atan2(tz, tx)
             if kind == 'parallel':
                 off, maxlat = 1.05, 2.9
+                if d.get('conv'):
+                    Lc = float(rng.uniform(3.9, 4.6)); maxlat = 99.0     # its photo blob ran into the crown
             else:
                 ra = d['ra']
                 off = Lc / 2 * abs(math.sin(ra)) + 0.92 * abs(math.cos(ra)) + 0.2
@@ -2496,6 +2746,7 @@ def step_cars():
                 j = rtree.nearest(p)
                 ln, cls, w, fl = roads[j]
                 if kind == 'parallel':
+                    reach = off + 0.92
                     heading = th if math.cos(ang - th) > 0 else th + math.pi
                     if ln.distance(p) < w / 2 + 6.0:
                         s_ = ln.project(p)
@@ -2507,16 +2758,15 @@ def step_cars():
                         heading = th if (tx * dx + tz * dz) * fwd > 0 else th + math.pi
                         par_runs[(j, side)].append(s_)
                 else:
+                    reach = off + Lc / 2 * abs(math.sin(ra)) + 0.92 * abs(math.cos(ra))
                     ax, az = math.cos(th + ra), math.sin(th + ra)
                     if ax * ux + az * uz > 0:                                         # nose towards the curb
                         ax, az = -ax, -az
                     heading = math.atan2(az, ax) + (0.0 if rng.random() < (0.75 if abs(ra) > 1.3 else 0.9) else math.pi)
-                # no parking in a junction or within 5 m of it, nor on a zebra crossing
-                if jtree.query_ball_point((x, z), w / 2 + 4.5):
+                # no parking in a junction or within 5 m of it
+                if len(jn) and jtree.query_ball_point((x, z), w / 2 + 4.5):
                     stats['at a junction'] += 1; continue
-                if ctree.query_ball_point((x, z), 4.0):
-                    stats['on a zebra crossing'] += 1; continue
-                stats['parallel' if kind == 'parallel' else 'battery' if abs(ra) > 1.3 else 'angled'] += 1
+                stats['parallel (from a too-deep row)' if d.get('conv') else 'parallel' if kind == 'parallel' else 'battery' if abs(ra) > 1.3 else 'angled'] += 1
         elif kind == 'lot':
             stats['lot'] += 1
         else:
@@ -2533,6 +2783,7 @@ def step_cars():
         else:
             ty = 2                                  # sedan / estate
         out.append((x, z, heading, ty, rng.random(), Lc, h, rgb, src))
+        meta.append((d.get('ux', 0.0), d.get('uz', 0.0), d.get('W', 0.0), reach if reach is not None else -1.0, d.get('kx', 0.0), d.get('kz', 0.0)))
     log('placement', dict(stats))
     # painted lines: parking-lane line along runs of parallel-parked cars on streets wide enough for a lane
     # plus parking, and edge lines along planted medians (continuous, 0.45 m off the median curb)
@@ -2572,6 +2823,7 @@ def step_cars():
                {'strides': {'pts': 2, 'lines': 3}, 'types': ['edge', 'parking'], 'source': 'derived from LiDAR parked cars and AMB planted medians'})
     log('painted lines: parking', n_park, 'median edges', len(mk_lines) - n_park)
     out = np.array(out, np.float64).reshape(-1, 9)
+    meta = np.array(meta, np.float64).reshape(-1, 6)          # curb normal x, z, carriageway width there, reach into it, curb point x, z
     # snapping can stack two detections of the same car: keep one per 2.4 m; a car whose body overlaps another
     # once both are placed goes too (an ortho one before a LiDAR one)
     from scipy.spatial import cKDTree
@@ -2585,14 +2837,103 @@ def step_cars():
             continue
         dx, dz = out[b_, 0] - out[a_, 0], out[b_, 1] - out[a_, 1]
         ca, sa = math.cos(out[a_, 2]), math.sin(out[a_, 2])
-        along, across = abs(dx * ca + dz * sa), abs(-dx * sa + dz * ca)
+        along, across_ = abs(dx * ca + dz * sa), abs(-dx * sa + dz * ca)
         rel = abs(((out[b_, 2] - out[a_, 2] + math.pi / 2) % math.pi) - math.pi / 2)
         lb = out[b_, 5] if rel < 0.6 else 1.85            # b's extent along a's axis
         wb = 1.85 if rel < 0.6 else out[b_, 5]
-        if along < (out[a_, 5] + lb) / 2 - 0.1 and across < (1.85 + wb) / 2 - 0.1:
+        if along < (out[a_, 5] + lb) / 2 - 0.1 and across_ < (1.85 + wb) / 2 - 0.1:
             drop = b_ if out[b_, 8] == 1 else a_
             keep[drop] = False; nov += 1
     log('dedup removed', int((~keep).sum()), 'of which overlapping ortho cars', nov)
+    # --- obstacles and lanes, on the final positions: no car stands on a bin, a zebra crossing or in a building, and
+    # the cars of a street leave a lane (2.6 m) between them and the far curb, or the cars and bins across it
+    ostat = collections.Counter()
+    feet = [obox(r[0], r[1], r[2], r[5], 1.85) for r in out]
+    pre, why = keep.copy(), {}
+
+    def drop_(k, r):
+        keep[k] = False; ostat[r] += 1; why[k] = r
+    # street furniture standing at the curb (lamps, signals, signs, bus stops, bollards, benches) from the props pack
+    # of the previous build: none of it depends on the cars (the bins come from CU above)
+    sfeet = []
+    ppath = os.path.join(OUT, 'props.bin.gz')
+    if os.path.exists(ppath):
+        PRk = pack.load(ppath)
+        PTk = PRk['meta']['types']
+        rad = {'lamp_pole': 0.15, 'lamp_rambla': 0.15, 'tl_veh': 0.12, 'tl_arm': 0.15, 'tl_ped': 0.1, 'sign': 0.06,
+               'bus_pole': 0.06, 'bus_totem': 0.25, 'name_post': 0.06, 'bollard': 0.1, 'bin': 0.25}
+        box_ = {'bench': (0.6, 1.8), 'bus_shelter': (1.5, 3.6), 'bus_shelter_ad': (1.5, 3.6), 'bus_shelter_grey': (1.5, 3.6),
+                'bus_shelter_grey_ad': (1.5, 3.6), 'tl_box': (0.4, 0.6)}
+        for x, z, hd, ty, prm, dy in PRk['arrays']['props'].reshape(-1, 6):
+            t = PTk[int(ty)]
+            if t in rad:
+                sfeet.append(Point(float(x), float(z)).buffer(rad[t], 6))
+            elif t in box_:
+                sfeet.append(obox(float(x), float(z), float(hd), *box_[t]))
+    sftree = STRtree(sfeet) if sfeet else None
+    # raised sidewalk, planters, tree pits and curb build-outs (drawn 14 cm high): cut in 48 m tiles for area tests
+    swt = []
+    for poly in osmmod.polys_of(G['sidewalk']):
+        x0_, z0_, x1_, z1_ = poly.bounds
+        for i_ in range(int(x0_ // 48), int(x1_ // 48) + 1):
+            for j_ in range(int(z0_ // 48), int(z1_ // 48) + 1):
+                swt.extend(q for q in osmmod.polys_of(poly.intersection(shapely.box(i_ * 48, j_ * 48, i_ * 48 + 48, j_ * 48 + 48))) if q.area > 0.01)
+    swtree = STRtree(swt)
+    for k in np.nonzero(keep)[0]:
+        f = feet[k]
+        if cftree is not None and hits(f, cfeet, cftree, 0.05):
+            drop_(k, 'on a container')
+        elif sftree is not None and hits(f, sfeet, sftree, 0.0):
+            drop_(k, 'against a lamp, signal or stop')
+        elif hits(f, crp, crtree, 0.2):
+            drop_(k, 'on a zebra crossing')
+        elif sum(swt[q].intersection(f).area for q in swtree.query(f)) > 0.8:
+            drop_(k, 'over a raised sidewalk or planter')
+        elif hits(f, bpolys, btree, 0.3):
+            drop_(k, 'in a building')
+    road_k = [k for k in np.nonzero(keep)[0] if meta[k, 3] > 0]
+    for k in road_k:
+        if meta[k, 2] - meta[k, 3] < 2.6:
+            drop_(k, 'street too narrow to park')
+    road_k = [k for k in road_k if keep[k]]
+    CUa = np.array([c[:3] for c in CU], np.float64).reshape(-1, 3)
+    ctr = cKDTree(CUa[:, :2]) if len(CUa) else None
+    if road_k:
+        P_ = out[road_k, :2]
+        kd = cKDTree(P_)
+        for a_i, a in enumerate(road_k):
+            if not keep[a]:
+                continue
+            ux, uz, W, ra_, kxa, kza = meta[a]
+            # bins across the street (their front faces the pavement: -normal)
+            if ctr is not None:
+                for q in ctr.query_ball_point(P_[a_i], W + 1.0):
+                    cux, cuz = -math.cos(CUa[q, 2]), -math.sin(CUa[q, 2])
+                    dx, dz = CUa[q, 0] - out[a, 0], CUa[q, 1] - out[a, 1]
+                    if ux * cux + uz * cuz < -0.7 and abs(dx * uz - dz * ux) < 3.0 and W - ra_ - 1.54 < 2.6:
+                        drop_(a, 'no lane left by the bins across'); break
+                if not keep[a]:
+                    continue
+            for b_i in kd.query_ball_point(P_[a_i], W + 1.0):
+                b = road_k[b_i]
+                if b == a or not keep[b] or ux * meta[b, 0] + uz * meta[b, 1] > -0.7:
+                    continue
+                dx, dz = out[b, 0] - out[a, 0], out[b, 1] - out[a, 1]
+                if abs(dx * uz - dz * ux) > 4.0 or W - ra_ - meta[b, 3] >= 2.6:
+                    continue
+                # b must stand on the far curb of the same carriageway (not across an aisle of a paved lot)
+                if abs((meta[b, 4] - kxa) * ux + (meta[b, 5] - kza) * uz - W) > 1.0:
+                    continue
+                # the photo (2020) one goes first, then the deeper one (battery before parallel)
+                drop = b if (out[b, 8], meta[b, 3]) >= (out[a, 8], ra_) else a
+                drop_(drop, 'no lane left between both curbs')
+                if drop == a:
+                    break
+    log('obstacles and lanes', dict(ostat))
+    for k in np.nonzero(pre & ~keep)[0]:
+        dropped.append((out[k, 0], out[k, 1], out[k, 2], out[k, 5], why.get(k, '?')))
+    with open(os.path.join(CACHE, 'cars_dropped.pkl'), 'wb') as fh:
+        pickle.dump(dropped, fh)
     log('sources lidar / ortho', int((out[keep, 8] == 0).sum()), int((out[keep, 8] == 1).sum()))
     out = out[keep][:, :8].astype(np.float32)
     log('types', np.bincount(out[:, 3].astype(int), minlength=5).tolist())
@@ -3026,11 +3367,10 @@ def step_props():
                         put(x, z, math.atan2(-oz, -ox), 0); npole += 1; placed = True
             side = -side if placed or True else side
     log('lamps: pole', npole, 'wall', nwall, 'rambla', nramb)
-    # container rows (ICGC LiDAR 2022): front faces the carriageway
-    with open(os.path.join(CACHE, 'containers.pkl'), 'rb') as fh:
-        cont = pickle.load(fh)
-    mroads = [(ln, w) for ln, cls, w, fl in G['roads'] if cls in V.MOTOR and not (fl & 6)]
-    rtree = STRtree([r[0] for r in mroads])
+    # waste containers: the LiDAR 2022 rows as the cars step placed them (in the parking lane against the curb, the
+    # user's side towards the pavement; vehicles taken for bins left out): x, z, heading, row, unit, units in the row
+    with open(os.path.join(CACHE, 'containers_placed.pkl'), 'rb') as fh:
+        cunits = pickle.load(fh)
     LIDS = [0, 0, 1, 2, 3, 4]                     # grey (rest), brown (organic), yellow (packaging), blue (paper), green (glass)
     # the lid colour of each unit is read from the 10 cm orthophoto where it is clear (yellow, brown, blue and green
     # lids are unmistakable from above); grey where no colour shows (rest waste, or no container in 2020)
@@ -3059,29 +3399,29 @@ def step_props():
                 return [2, 1, 3, 4][k]
             # the 2022 LiDAR rows and the 2020 photo differ by a few decimetres: look 0.8 m around
             return lid_of(x, z, 8, 0.15) if rad == 4 else 0
+    # the furniture placed below (signals, bus stops, name plates) draws from rng: burn exactly what the former
+    # per-LiDAR-row loop drew, so moving the bins does not reshuffle anything else; the bins use their own stream
+    with open(os.path.join(CACHE, 'containers.pkl'), 'rb') as fh:
+        for x, z, ang, units in pickle.load(fh):
+            units = int(min(units, 7))
+            rng.integers(0, 2)
+            for k in range(units):
+                off = (k + 0.5) * 1.95 - units * 1.95 / 2
+                if units < 3 and (lid_of(x + math.cos(ang) * off, z + math.sin(ang) * off) if lid_of else None) is None:
+                    rng.choice([0, 1, 2, 3])
+    crng = np.random.default_rng(55)
     lstat = collections.Counter()
     nunits = 0
-    for x, z, ang, units in cont:
-        units = int(min(units, 7))
-        p = Point(x, z)
-        j = rtree.nearest(p)
-        ux, uz = math.cos(ang), math.sin(ang)
-        hd = ang + math.pi / 2
-        if j is not None:
-            ln, w = mroads[j]
-            q = ln.interpolate(ln.project(p))
-            vx, vz = q.x - x, q.y - z
-            hd = math.atan2(uz, ux) + (math.pi / 2 if (-uz * vx + ux * vz) > 0 else -math.pi / 2)
-        start = int(rng.integers(0, 2))
-        for k in range(units):
-            off = (k + 0.5) * 1.95 - units * 1.95 / 2
-            cxu, czu = x + ux * off, z + uz * off
-            lid = lid_of(cxu, czu) if lid_of else None
-            lstat[lid] += 1
-            if lid is None:
-                lid = LIDS[(start + k) % len(LIDS)] if units >= 3 else int(rng.choice([0, 1, 2, 3]))
-            put(cxu, czu, hd, 3, float(lid))
-            nunits += 1
+    starts = {}
+    for x, z, hd, row, k, units in cunits:
+        if row not in starts:
+            starts[row] = int(crng.integers(0, 2))
+        lid = lid_of(x, z) if lid_of else None
+        lstat[lid] += 1
+        if lid is None:
+            lid = LIDS[(starts[row] + k) % len(LIDS)] if units >= 3 else int(crng.choice([0, 1, 2, 3]))
+        put(x, z, hd, 3, float(lid))
+        nunits += 1
     log('containers', nunits, 'lid colours from the ortho (None: no tile)', dict(lstat))
     # OSM point furniture
     paths = [r[0] for r in G['roads']]

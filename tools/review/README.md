@@ -24,6 +24,14 @@ caches, never in this repository or in the game.
   - `lm_frame.py`, `lm_pair.py`, `landmark_poses.py`: landmark modelling (nDSM in a landmark frame, SV pairs).
   - `glslcheck.py`, `glslcheck_walls.py`: compile-check the facade / wall shaders.
   - `svpause.sh stop|cont`: pause or resume the SV capture (it competes with renders for CPU).
+  - `street_objects_qa.py [x z r]`: every parked car and bin container (and the poles, benches, shelters) of the
+    packs against the game's curbs, the carriageway left free, crossings, buildings and each other; counts per
+    problem and `tour/objects_qa.json`. `objects_sheet.py "<problem>" [n] [R] [seed]` draws flagged ones over the
+    10 cm ortho (`QA_FILE=` another list, e.g. one made from `cache/raw/_cache/cars_dropped.pkl`, which the cars
+    step writes with every car it leaves out and why). `objects_poses.py out.json name:x,z ...` makes street-level
+    and aerial poses at given spots. `ortho_cars_veg.py`: 2022 LiDAR heights and colour under the photo's cars.
+    2026-12-11, global pass: cars flagged 2977 of 15979 → 232 of 12526, containers 259 of 841 → 9 of 658 (what
+    remains is mostly the checker's own curb tangent at corners and a few lots).
 - `shot/` Node (puppeteer-core 23, system Chromium, swiftshader): `tour.mjs <poses.json> <outdir>` renders game
   views (needs the game served at http://127.0.0.1:8123, e.g. `python3 -m http.server 8123` in the project root;
   `EXTRA='&shade=1.1,1,0.9'` appends URL parameters); `sv_tour.mjs <poses.json> <outdir>` captures the SV
