@@ -1,6 +1,6 @@
 // Screenshots of the loading screen (index.html #loading) at several screen sizes, held on screen with
 // ?holdload. Progress can be frozen at a value to see the screen mid-load.
-//   node shot/loading_shots.mjs tour/loading [wait seconds = 7] [progress 0..1 = 0.62]
+//   node shot/loading_shots.mjs tour/loading [wait seconds = 7] [progress 0..1 = 0.62; -1 = leave it, ready at the end]
 // -> <out>/<size>.jpg for a desktop, a laptop, a phone in portrait and in landscape, and a tablet.
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
@@ -32,6 +32,7 @@ for (const s of SIZES.filter(s => !only || only.includes(s.id))) {
         const $ = (id) => document.getElementById(id);
         $('loadbar').style.transform = `scaleX(${p})`; $('loadpct').textContent = Math.round(p * 100);
         $('loadstage').textContent = 'Construyendo la ciudad'; $('loadtext').textContent = `${Math.round(514 * (p - 0.3) / 0.7)} de 514 manzanas`;
+        $('loading').classList.remove('ready');
       }, 50);
     }, prog);
   }

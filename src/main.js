@@ -160,7 +160,7 @@ async function boot() {
   streets.requestAll(camera.position.x, camera.position.z);
   buildings.onProgress = (n, t) => setLoad(0.3 + 0.7 * n / t, `${n.toLocaleString('es')} de ${t.toLocaleString('es')} manzanas`, 'Construyendo la ciudad');
 
-  let hidden = false;
+  let hidden = false, coverN = 0;
   const clock = new THREE.Timer();
   let frames = 0, acc = 0, fps = 0;
   // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
@@ -206,7 +206,10 @@ async function boot() {
     focus.y = terrain.heightAt(focus.x, focus.z);
     atmo.update(focus.addScaledVector(new THREE.Vector3(-Math.sin(fly.yaw), 0, -Math.cos(fly.yaw)), 60));
     renderer.toneMappingExposure = atmo.exposure * autoExp.scale;
-    if (!ctxLost && !ssao.render()) renderer.render(scene, camera);
+    // behind the loading screen the city is drawn only every 8th frame: enough to upload chunks and compile
+    // shaders as they come, while the build and the screen's own background get the rest of the machine
+    const covered = window.__loadingCovers && !window.__grab && (++coverN & 7);
+    if (!ctxLost && !covered && !ssao.render()) renderer.render(scene, camera);
     // test harness: grab the frame right after rendering it (no extra frame, no preserveDrawingBuffer)
     if (window.__grab && !ctxLost) { window.__grabbed = canvas.toDataURL('image/jpeg', 0.92); window.__grab = false; }
     autoExp.update(dt);
@@ -214,7 +217,7 @@ async function boot() {
     if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }
     const p = camera.position;
     $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
-    if (!hidden && (buildings.done || params.has('fast'))) { setLoad(1, 'Gavà está lista', 'Listo'); setTimeout(() => $('loading').classList.add('hidden'), 450); hidden = true; }
+    if (!hidden && (buildings.done || params.has('fast'))) { setLoad(1, 'Gavà está lista', 'Listo'); if (window.__loadingDone) window.__loadingDone(); else $('loading').classList.add('hidden'); hidden = true; }
     window.__ready = buildings.done && streets.done;
     requestAnimationFrame(frame);
   }

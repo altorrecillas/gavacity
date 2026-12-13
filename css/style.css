@@ -10,6 +10,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; fon
 #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
 #loading.hidden .ld-brand { transform: scale(1.04); filter: blur(3px); transition: transform 1.1s var(--ease), filter 1.1s var(--ease); }
 .ld-bg { position: absolute; inset: 0; }
+/* the live background (src/ui/loadingGL.js) fades in over the first image once it has drawn */
+#ldgl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s ease; }
+#loading.gl #ldgl { opacity: 1; }
+#loading.gl .ld-shot { opacity: 0; transition: opacity .3s linear 1.2s; }
+#loading.gl .ld-grain { display: none; }
 .ld-shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.02);
   transition: opacity 1.8s ease-in-out; will-change: opacity, transform; }
 .ld-shot.on, .ld-shot.was { animation: ld-drift 16s linear both; }      /* same animation: no restart when it fades out */
@@ -29,23 +34,33 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; fon
 
 /* the wordmark */
 .ld-brand { position: absolute; left: var(--pad); bottom: calc(clamp(150px, 24vh, 260px) + env(safe-area-inset-bottom));
-  width: clamp(250px, 31vw, 600px); animation: ld-rise 1.4s var(--ease) .15s both; }
-.ld-logo { position: relative; }
+  width: clamp(250px, 31vw, 600px); animation: ld-fade .6s ease .1s both; }
+.ld-logo { position: relative; transform: perspective(1100px) rotateY(calc(var(--mx, 0) * 5deg)) rotateX(calc(var(--my, 0) * -4deg));
+  transition: transform .9s var(--ease); }
+/* a warm light behind the title, drifting against the mouse */
+.ld-glow { position: absolute; left: -18%; right: -18%; top: -35%; bottom: -30%; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(255, 196, 110, .22), rgba(255, 170, 80, .08) 55%, transparent);
+  transform: translate(calc(var(--mx, 0) * -14px), calc(var(--my, 0) * -10px)); transition: transform 1.2s var(--ease);
+  animation: ld-breathe 6s ease-in-out 1.5s infinite both; }
+@keyframes ld-breathe { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+.ld-logo .lg-l { transform-box: fill-box; transform-origin: 50% 100%; animation: ld-letter 1.3s var(--ease) calc(.35s + var(--i) * .11s) both; }
+@keyframes ld-letter { from { opacity: 0; transform: translateY(34%) scale(.92); } 60% { opacity: 1; } to { opacity: 1; transform: none; } }
 .ld-logo svg { display: block; width: 100%; height: auto; overflow: visible;
   filter: drop-shadow(0 6px 28px rgba(0, 0, 0, .45)) drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
 .ld-logo .lg-rule rect { transform-box: fill-box; transform-origin: center; animation: ld-rule 1.2s var(--ease) .7s both; }
 .ld-logo .lg-sub { animation: ld-fade 1.2s ease .9s both; }
-.ld-logo .lg-acc { animation: ld-drop 1s var(--ease) .55s both; }
+.ld-logo .lg-acc { transform-box: fill-box; transform-origin: 30% 100%; animation: ld-drop 1.1s cubic-bezier(.3, 1.5, .5, 1) 1s both; }
 .ld-shine { position: absolute; inset: 0; pointer-events: none;
   -webkit-mask: url(../assets/ui/logo.svg) center / 100% 100% no-repeat; mask: url(../assets/ui/logo.svg) center / 100% 100% no-repeat;
   background: linear-gradient(105deg, transparent 42%, rgba(255, 244, 220, .75) 50%, transparent 58%) no-repeat;
   background-size: 260% 100%; background-position: 130% 0; animation: ld-shine 7s ease-in-out 2.2s infinite; }
 .ld-tagline { margin-top: clamp(10px, 1.6vw, 22px); font-size: clamp(11px, .95vw, 15px); font-weight: 500; letter-spacing: .38em;
   text-transform: uppercase; color: rgba(255, 255, 255, .78); text-shadow: 0 1px 8px rgba(0, 0, 0, .6); animation: ld-fade 1.2s ease 1.1s both; }
-@keyframes ld-rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes ld-fade { from { opacity: 0; } to { opacity: 1; } }
+/* the title waits for the picture behind it (loading.js adds .go when the background is on screen) */
+#loading:not(.go) .ld-brand, #loading:not(.go) .ld-brand *, #loading:not(.go) .ld-brand *::after, #loading:not(.go) .ld-place { animation-play-state: paused; }
 @keyframes ld-rule { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes ld-drop { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+@keyframes ld-drop { from { opacity: 0; transform: translate(40%, -120%) rotate(-12deg); } to { opacity: 1; transform: none; } }
 @keyframes ld-shine { 0% { background-position: 130% 0; } 30%, 100% { background-position: -30% 0; } }
 
 /* where the shot was taken */
@@ -60,7 +75,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; fon
 /* progress */
 .ld-foot { position: absolute; left: var(--pad); right: var(--pad); bottom: calc(clamp(18px, 4vh, 44px) + env(safe-area-inset-bottom));
   animation: ld-fade 1s ease .6s both; }
-.ld-tip { display: flex; align-items: baseline; gap: 14px; min-height: 1.5em; margin-bottom: clamp(14px, 2.4vh, 26px);
+.ld-tip { display: flex; align-items: baseline; gap: 14px; min-height: 1.5em; margin-bottom: clamp(14px, 2.4vh, 26px); transition: opacity .6s ease;
   font-size: clamp(13px, 1.05vw, 17px); color: rgba(255, 255, 255, .9); text-shadow: 0 1px 8px rgba(0, 0, 0, .6); }
 .ld-tip-k { flex: none; font-size: .72em; font-weight: 700; letter-spacing: .22em; text-transform: uppercase; color: var(--acc); }
 #ldtip { transition: opacity .5s ease, transform .5s ease; }
@@ -79,12 +94,29 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; fon
 #loading.error #loadstage { color: #ff7a59; }
 #loading.error #loadtext { color: #fff; white-space: normal; }
 
+/* ready: "press any key" in place of the tips */
+.ld-go { position: absolute; left: 0; right: 0; bottom: calc(100% - 1.6em); display: flex; justify-content: center; align-items: baseline;
+  gap: .7em; white-space: nowrap; font-size: clamp(13px, 1.15vw, 18px); letter-spacing: .3em; text-transform: uppercase; color: rgba(255, 255, 255, .7);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, .8); opacity: 0; pointer-events: none; transform: translateY(6px); transition: opacity .8s ease, transform .8s var(--ease); }
+.ld-key { color: #fff; font-weight: 700; }
+.ld-go::before, .ld-go::after { content: ''; align-self: center; width: clamp(30px, 6vw, 90px); height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(242, 179, 61, .9)); }
+.ld-go::after { background: linear-gradient(90deg, rgba(242, 179, 61, .9), transparent); }
+#loading.ready .ld-tip { opacity: 0; }
+#loading.ready .ld-go { opacity: 1; transform: none; animation: ld-pulse 2.4s ease-in-out .8s infinite; }
+@keyframes ld-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+#loading.ready { cursor: pointer; }
+/* leaving: the text goes first, the light swells (loadingGL), then the whole screen fades into the game */
+#loading.leaving .ld-foot, #loading.leaving .ld-place { opacity: 0; transition: opacity .45s ease; animation: none; }
+#loading.leaving .ld-brand { opacity: 0; transform: scale(1.06); transition: opacity .7s ease, transform .9s var(--ease); animation: none; }
+#loading.leaving { background: #fff7e8; }
+
 /* phones in portrait: title centred high, the rest stacked at the bottom */
 @media (max-aspect-ratio: 4/5) {
   .ld-brand { left: 50%; bottom: auto; top: calc(14vh + env(safe-area-inset-top)); width: min(78vw, 420px); text-align: center;
-    animation-name: ld-rise-c; transform: translateX(-50%); }
-  #loading.hidden .ld-brand { transform: translateX(-50%) scale(1.04); }
-  @keyframes ld-rise-c { from { opacity: 0; transform: translate(-50%, 18px); } to { opacity: 1; transform: translateX(-50%); } }
+    transform: translateX(-50%); }
+  #loading.hidden .ld-brand, #loading.leaving .ld-brand { transform: translateX(-50%) scale(1.04); }
+  .ld-go { letter-spacing: .22em; font-size: 12px; white-space: nowrap; }
   .ld-shade { background:
     linear-gradient(to bottom, rgba(5, 7, 10, .62) 0%, rgba(5, 7, 10, .45) 30%, rgba(5, 7, 10, 0) 50%),
     linear-gradient(to top, rgba(5, 7, 10, .94) 0%, rgba(5, 7, 10, .6) 28%, rgba(5, 7, 10, 0) 55%); }
@@ -105,5 +137,5 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; fon
 /* phones and tablets: no film grain (invisible at their pixel density, and a full-screen blend costs) */
 @media (pointer: coarse) { .ld-grain { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .ld-shot.on, .ld-grain, .ld-shine { animation: none; }
+  .ld-shot.on, .ld-grain, .ld-shine, .ld-glow, #loading.ready .ld-go { animation: none; }
 }

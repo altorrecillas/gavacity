@@ -1,5 +1,19 @@
 [
  {
+  "id": "5_ocaso",
+  "x": -1300,
+  "z": 2860,
+  "camh": 45,
+  "h": 245,
+  "t": 86,
+  "fov": 62,
+  "sun": [
+   4,
+   245
+  ],
+  "caption": "Atardecer en la playa de Gavà"
+ },
+ {
   "id": "1_garraf",
   "x": -900,
   "z": -300,
@@ -42,17 +56,17 @@
   "caption": "Gavà, de la montaña al mar"
  },
  {
-  "id": "4_gavamar",
-  "x": -1700,
-  "z": 2600,
-  "camh": 70,
-  "h": 75,
-  "t": 78,
+  "id": "6_ocaso_alto",
+  "x": -700,
+  "z": 2500,
+  "camh": 140,
+  "h": 255,
+  "t": 83,
   "fov": 62,
   "sun": [
    5,
-   262
+   250
   ],
-  "caption": "Gavà Mar"
+  "caption": "Gavà Mar al atardecer"
  }
 ]

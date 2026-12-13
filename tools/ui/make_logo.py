@@ -23,6 +23,7 @@ def word(font, text, size, x, y, track=0.0, kern=None, accents=None):
     With a list in accents, contours above the cap height (the acute of Á) go there instead."""
     kern = kern or {}
     d = []
+    letters = []                                # one path per letter (staggered entrance)
     cap = y - 0.714 * size * 1.02
     for i, ch in enumerate(text):
         parts, adv = font.path(ch, x, y, size, split=True)
@@ -31,11 +32,15 @@ def word(font, text, size, x, y, track=0.0, kern=None, accents=None):
             sw, ct = 0.089 * size, y - 0.714 * size
             x0 = x + (adv - sw) / 2
             parts = [('M%.2f %.2fH%.2fV%.2fH%.2fZ' % (x0, ct, x0 + sw, y, x0), ct)]
+        mine = []
         for p, top in parts:
-            (accents if accents is not None and top < cap else d).append(p)
+            (accents if accents is not None and top < cap else mine).append(p)
+        d += mine
+        letters.append(''.join(mine))
         x += adv + track * size
         if i + 1 < len(text):
             x += kern.get(ch + text[i + 1], 0.0) * size
+    word.letters = letters
     return ''.join(d), x - track * size
 
 
@@ -48,6 +53,7 @@ def build():
     base = top + 0.0 * S
     acc = []
     main, _ = word(BOLD, 'GAVÁ', S, 0, base, -0.01, gk, acc)
+    letters = word.letters
     # sub word: light, widely spaced, centred under the main word, between two rules
     s2 = 0.25 * S
     tr = 0.62
@@ -66,9 +72,11 @@ def build():
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="%s %s %s %s" role="img" aria-label="Gavá City">'
            '<defs><linearGradient id="lgFace" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/>'
            '<stop offset="1" stop-color="#efe6d6"/></linearGradient></defs>'
-           '<path class="lg-main" fill="url(#lgFace)" d="%s"/><path class="lg-acc" fill="#f2b33d" d="%s"/>'
+           '<g class="lg-main" fill="url(#lgFace)">%s</g><path class="lg-acc" fill="#f2b33d" d="%s"/>'
            '<path class="lg-sub" fill="#fff" d="%s"/><g class="lg-rule" fill="#f2b33d">%s</g></svg>'
-           % (f(-0.02 * S), f(0), f(W + 0.04 * S), f(H), main, ''.join(acc), sub, rr))
+           % (f(-0.02 * S), f(0), f(W + 0.04 * S), f(H),
+              ''.join('<path class="lg-l" style="--i:%d" d="%s"/>' % (k, l) for k, l in enumerate(letters)),
+              ''.join(acc), sub, rr))
     return svg
 
 
