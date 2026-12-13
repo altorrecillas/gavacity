@@ -16,6 +16,7 @@ import { FlyCam } from './debug/flycam.js';
 import { TouchPad } from './debug/touchpad.js';
 import { facadeUniforms } from './world/buildingMaterials.js';
 import { SSAO, withSSAO } from './render/ssao.js';
+import { releaseOnLoss } from './render/contextLoss.js';
 import { GroundDetail } from './world/groundDetail.js';
 import { Grass } from './world/grass.js';
 import { Q, setTier, detectTier, ResolutionGovernor } from './core/quality.js';
@@ -165,10 +166,16 @@ async function boot() {
   const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: Math.min(devicePixelRatio, Q.prCap), min: Q.prMin });
   window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor };
   // a lost WebGL context (GPU reset, driver update, a phone reclaiming memory): three.js restores its own objects
-  // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas: their own
-  // listeners). Registered after the renderer's, so three.js is ready when this runs.
-  canvas.addEventListener('webglcontextlost', () => console.warn('WebGL context lost'));
+  // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas, SSAO: their
+  // own listeners). On the loss the scene's GL bookkeeping is released, or disposing anything that lived through it
+  // would later delete handles of the dead context (render/contextLoss.js). Registered after the renderer's, so
+  // three.js is ready when the restore handler runs.
+  // While it is lost nothing is drawn: three.js skips render() itself but not setRenderTarget(), so the SSAO prepass
+  // would set its targets up again on the dead context (and bring the stale listeners back).
+  let ctxLost = false;
+  canvas.addEventListener('webglcontextlost', () => { ctxLost = true; console.warn('WebGL context lost'); releaseOnLoss(scene); });
   canvas.addEventListener('webglcontextrestored', () => {
+    ctxLost = false;
     const nb = buildings.rebuildLost(), ns = streets.rebuildLost();
     console.info('WebGL context restored: rebuilding', nb, 'building and', ns, 'street chunks');
   });
@@ -197,9 +204,9 @@ async function boot() {
     focus.y = terrain.heightAt(focus.x, focus.z);
     atmo.update(focus.addScaledVector(new THREE.Vector3(-Math.sin(fly.yaw), 0, -Math.cos(fly.yaw)), 60));
     renderer.toneMappingExposure = atmo.exposure * autoExp.scale;
-    if (!ssao.render()) renderer.render(scene, camera);
+    if (!ctxLost && !ssao.render()) renderer.render(scene, camera);
     // test harness: grab the frame right after rendering it (no extra frame, no preserveDrawingBuffer)
-    if (window.__grab) { window.__grabbed = canvas.toDataURL('image/jpeg', 0.92); window.__grab = false; }
+    if (window.__grab && !ctxLost) { window.__grabbed = canvas.toDataURL('image/jpeg', 0.92); window.__grab = false; }
     autoExp.update(dt);
     frames++; acc += dt;
     if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }

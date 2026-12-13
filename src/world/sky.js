@@ -86,7 +86,9 @@ export class Atmosphere {
     // a lost WebGL context empties the env map (three recreates the render target, not what was drawn into it): the
     // shade then gets no sky light and glass no reflections. Seen in the headless Vulkan harness, which loses and
     // restores the context once at boot (2026-12-08); any browser can (GPU reset, driver update, mobile).
-    renderer.domElement.addEventListener('webglcontextrestored', () => this._updateEnv());
+    // The old target is dropped, not disposed: its GL objects died with the context, and deleting them on the new one
+    // only raises "object does not belong to this context" warnings.
+    renderer.domElement.addEventListener('webglcontextrestored', () => { this.envRT = null; this._updateEnv(); });
   }
 
   // elevation/azimuth in degrees (azimuth from north, clockwise)

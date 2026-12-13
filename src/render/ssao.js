@@ -71,6 +71,9 @@ export class SSAO {
     this._size = new THREE.Vector2();
     this._list = []; this._mats = []; this._hid = [];
     this.setEnabled(this.enabled);
+    // a lost context: release the targets while WebGL ignores deletes, or the first resize after the restore deletes
+    // handles of the dead context through three's stale dispose listeners (see render/contextLoss.js)
+    renderer.domElement.addEventListener('webglcontextlost', () => { if (this.pass) { this.rt.dispose(); this.pass.dispose(); } });
   }
 
   _alloc() {
