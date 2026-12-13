@@ -1,0 +1,58 @@
+[
+ {
+  "id": "1_garraf",
+  "x": -900,
+  "z": -300,
+  "camh": 170,
+  "h": 330,
+  "t": 82,
+  "fov": 62,
+  "sun": [
+   6,
+   300
+  ],
+  "caption": "Gavà y el macizo del Garraf"
+ },
+ {
+  "id": "2_riera",
+  "x": -1200,
+  "z": -2150,
+  "camh": 35,
+  "h": 282,
+  "t": 80,
+  "fov": 64,
+  "sun": [
+   6,
+   300
+  ],
+  "caption": "Riera de Sant Llorenç"
+ },
+ {
+  "id": "3_mar",
+  "x": -1350,
+  "z": -2650,
+  "camh": 110,
+  "h": 165,
+  "t": 77,
+  "fov": 62,
+  "sun": [
+   5,
+   262
+  ],
+  "caption": "Gavà, de la montaña al mar"
+ },
+ {
+  "id": "4_gavamar",
+  "x": -1700,
+  "z": 2600,
+  "camh": 70,
+  "h": 75,
+  "t": 78,
+  "fov": 62,
+  "sun": [
+   5,
+   262
+  ],
+  "caption": "Gavà Mar"
+ }
+]

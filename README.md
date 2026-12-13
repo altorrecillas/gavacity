@@ -61,6 +61,9 @@ Las marcas viales (`omarks`) se miden sobre la ortofoto de 10 cm del ICGC; sus t
 | © Instituto Geográfico Nacional — MDT05 / MDT25 | Relieve fuera de la zona LiDAR | CC BY 4.0 (scne.es) |
 | © OpenStreetMap contributors | Red viaria, nombres (placas de calle en las esquinas), usos del suelo, mobiliario, semáforos, señales, paradas de bus | ODbL 1.0 |
 
+El logotipo usa los contornos de **Noto Sans Display** (Google, SIL Open Font License 1.1), convertidos a trazados
+por `tools/ui/make_logo.py`; los fondos de la pantalla de carga son capturas del propio juego (`tools/ui/make_loading_bg.py`).
+
 Las imágenes de Google Maps / Street View se han usado **solo como referencia visual** para comparar el resultado;
 ninguna imagen de Google se guarda ni se distribuye con el juego.
 

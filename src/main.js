@@ -32,7 +32,8 @@ THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
   .replace('clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );',
     'clearcoatRadiance += 2.9 * getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );');
 const $ = (id) => document.getElementById(id);
-const setLoad = (p, t) => { $('loadbar').style.width = (p * 100).toFixed(1) + '%'; if (t) $('loadtext').textContent = t; };
+// loading screen (index.html, src/ui/loading.js): progress 0..1, a detail line and the stage name
+const setLoad = (p, t, s) => { $('loadbar').style.transform = `scaleX(${p})`; $('loadpct').textContent = Math.round(p * 100); if (t) $('loadtext').textContent = t; if (s) $('loadstage').textContent = s; };
 
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.msaa, powerPreference: 'high-performance', reversedDepthBuffer: true });
@@ -56,13 +57,14 @@ function loadTex(url, srgb = true) {
 }
 
 async function boot() {
-  setLoad(0.02, 'Cargando relieve de Gavà (IGN MDT05)…');
+  setLoad(0.02, 'Modelo del terreno · IGN MDT05 y LiDAR del ICGC', 'Relieve');
   const tmeta = await (await fetch('assets/map/terrain.json')).json();
   const [nearBuf, farBuf] = await Promise.all([fetchGz('assets/map/height_near.bin.gz'), fetchGz('assets/map/height_far.bin.gz')]);
-  setLoad(0.15, 'Cargando ortofoto (ICGC)…');
+  setLoad(0.12, 'Imagen aérea · ICGC', 'Ortofoto');
   const [groundTex, farTex, splatTex] = await Promise.all([loadTex('assets/map/ground.webp'), loadTex('assets/map/far.webp'), loadTex('assets/map/splat.webp', false)]);
-  setLoad(0.3, 'Cargando edificios (Catastro)…');
+  setLoad(0.2, 'Plantas y alturas · Catastro', 'Edificios');
   const [bpack, vpack, spack] = await Promise.all([loadPack('assets/map/buildings.bin.gz'), loadPack('assets/map/vectors.bin.gz'), loadPack('assets/map/sidewalks.bin.gz')]);
+  setLoad(0.26, 'Árboles, coches aparcados y mobiliario', 'Calles');
   const [tpack, cpack, ppack, wpack, mpack, opack] = await Promise.all([loadPack('assets/map/trees.bin.gz'), loadPack('assets/map/cars.bin.gz'), loadPack('assets/map/props.bin.gz'), loadPack('assets/map/walls.bin.gz'), loadPack('assets/map/marks.bin.gz').catch(() => null), loadPack('assets/map/omarks.bin.gz').catch(() => null)]);
   // retaining-wall cells split on the wall line (tools/mapbuild retaining_feet); older builds have none
   const feetArr = tmeta.feet ? new Float32Array(await fetchGz('assets/map/feet.bin.gz')) : null;
@@ -156,7 +158,7 @@ async function boot() {
   if (params.has('sun')) { const [e, a] = params.get('sun').split(',').map(Number); atmo.setSun(e, a); }
   buildings.requestAll(camera.position.x, camera.position.z);
   streets.requestAll(camera.position.x, camera.position.z);
-  buildings.onProgress = (n, t) => setLoad(0.3 + 0.7 * n / t, `Construyendo Gavà… ${n}/${t} manzanas`);
+  buildings.onProgress = (n, t) => setLoad(0.3 + 0.7 * n / t, `${n.toLocaleString('es')} de ${t.toLocaleString('es')} manzanas`, 'Construyendo la ciudad');
 
   let hidden = false;
   const clock = new THREE.Timer();
@@ -212,10 +214,10 @@ async function boot() {
     if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }
     const p = camera.position;
     $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
-    if (!hidden && (buildings.done || params.has('fast'))) { $('loading').classList.add('hidden'); hidden = true; }
+    if (!hidden && (buildings.done || params.has('fast'))) { setLoad(1, 'Gavà está lista', 'Listo'); setTimeout(() => $('loading').classList.add('hidden'), 450); hidden = true; }
     window.__ready = buildings.done && streets.done;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 }
-boot().catch((e) => { console.error(e); $('loadtext').textContent = 'Error: ' + e.message; });
+boot().catch((e) => { console.error(e); $('loading').classList.add('error'); $('loadstage').textContent = 'Error'; $('loadtext').textContent = e.message; });
