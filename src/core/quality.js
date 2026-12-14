@@ -6,11 +6,14 @@
 //
 // ds scales every streaming / LOD distance (trees, cars, props, street geometry, balconies).
 
+//
+// px is the tier's pixel budget on small screens (see pixelRatioCap below).
+
 export const TIERS = {
-  low:    { prCap: 1.0, prMin: 0.5, msaa: false, shadowSize: 1024, shadowRange: 120, ssao: false, grass: false, hi: false, ds: 0.55 },
-  medium: { prCap: 1.0, prMin: 0.6, msaa: true,  shadowSize: 2048, shadowRange: 150, ssao: false, grass: true,  hi: true,  ds: 0.75 },
-  high:   { prCap: 1.5, prMin: 0.7, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.0 },
-  ultra:  { prCap: 2.0, prMin: 0.8, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.25 },
+  low:    { prCap: 1.0, prMin: 0.5, px: 0.6e6, msaa: false, shadowSize: 1024, shadowRange: 120, ssao: false, grass: false, hi: false, ds: 0.55 },
+  medium: { prCap: 1.0, prMin: 0.6, px: 1.3e6, msaa: true,  shadowSize: 2048, shadowRange: 150, ssao: false, grass: true,  hi: true,  ds: 0.75 },
+  high:   { prCap: 1.5, prMin: 0.7, px: 2.3e6, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.0 },
+  ultra:  { prCap: 2.0, prMin: 0.8, px: 3.6e6, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.25 },
 };
 
 // the live settings, read by the world modules when they are built
@@ -19,6 +22,17 @@ export const Q = { tier: 'high', gpu: '', ...TIERS.high };
 export function setTier(name) {
   Object.assign(Q, TIERS[name] || TIERS.high, { tier: TIERS[name] ? name : 'high' });
   return Q;
+}
+
+// The highest pixel ratio to render at on this screen. prCap was set on monitors, where a CSS pixel is a real
+// one: at 1080p 'medium' draws 2 M pixels. A phone reports some 844×390 CSS pixels and a device ratio of 3;
+// held at 1.0 it would draw 0.33 M pixels and stretch them ×3: a blurred picture on the sharpest screen there
+// is. So where the screen has few CSS pixels the cap rises until the tier's budget (px) is spent, never past
+// the device's own ratio: 844×390 ×3 gives 1.35 on 'low' (1140×527), 1.99 on 'medium' and 2.64 on 'high'.
+// Monitors keep prCap. The governor below still steps the resolution down when the GPU cannot hold it.
+// Call it again when the window is resized or the device is turned.
+export function pixelRatioCap(w = innerWidth, h = innerHeight, dpr = devicePixelRatio) {
+  return Math.min(dpr || 1, Math.max(Q.prCap, Math.sqrt((Q.px || 0) / Math.max(1, w * h))));
 }
 
 function gpuInfo() {
@@ -96,6 +110,11 @@ export class ResolutionGovernor {
   set(pr) {
     this.pr = pr;
     this.r.setPixelRatio(pr); this.r.setSize(innerWidth, innerHeight);
+  }
+  // the window changed size or the device was turned: a new cap (pixelRatioCap()), and back under it if need be
+  setCap(cap) {
+    this.cap = cap; this.min = Math.min(this.min, cap);
+    if (this.pr > cap + 0.01) { this.trial = null; this.set(cap); }
   }
   update(dtMs, nowMs) {
     if (dtMs > 100) return;                             // tab switch / loading hitch: not a measure of speed

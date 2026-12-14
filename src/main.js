@@ -21,7 +21,7 @@ import { SSAO, withSSAO } from './render/ssao.js';
 import { releaseOnLoss } from './render/contextLoss.js';
 import { GroundDetail } from './world/groundDetail.js';
 import { Grass } from './world/grass.js';
-import { Q, setTier, detectTier, ResolutionGovernor } from './core/quality.js';
+import { Q, setTier, detectTier, ResolutionGovernor, pixelRatioCap } from './core/quality.js';
 
 const params = new URLSearchParams(location.search);
 // quality tier (core/quality.js): decided before the WebGL context, MSAA is fixed at its creation
@@ -39,7 +39,7 @@ const setLoad = (p, t, s) => { $('loadbar').style.transform = `scaleX(${p})`; $(
 
 const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: Q.msaa, powerPreference: 'high-performance', reversedDepthBuffer: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, params.has('pr') ? +params.get('pr') : Q.prCap));
+renderer.setPixelRatio(params.has('pr') ? Math.min(devicePixelRatio, +params.get('pr')) : pixelRatioCap());
 renderer.setSize(innerWidth, innerHeight);
 // camera response: base curve (&tm=agx|neutral, default ACES filmic) + the photographic grade (&grade=..., see grade.js)
 installGrade(renderer, { ...(params.has('tm') ? { base: { agx: 'AgX', neutral: 'Neutral', aces: 'ACESFilmic' }[params.get('tm')] } : {}), ...parseGrade(params.get('grade')) });
@@ -173,7 +173,8 @@ async function boot() {
   let frames = 0, acc = 0, fps = 0;
   // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
   const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
-  const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: Math.min(devicePixelRatio, Q.prCap), min: Q.prMin });
+  const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: pixelRatioCap(), min: Q.prMin });
+  if (governor) addEventListener('resize', () => governor.setCap(pixelRatioCap()));
   window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor, statics };
   // a lost WebGL context (GPU reset, driver update, a phone reclaiming memory): three.js restores its own objects
   // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas, SSAO: their

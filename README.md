@@ -22,6 +22,14 @@ Calidad: `?q=low|medium|high|ultra` (se recuerda en ese navegador; `?q=auto` vue
 Probar desde otro dispositivo de la red local (móvil, tablet): `python3 tools/serve_lan.py` y abrir la dirección
 que imprime (solo sirve los ficheros del juego). En pantallas táctiles aparecen un joystick y botones.
 
+**Resolución en pantallas pequeñas.** Un móvil tiene pocos píxeles de página (844×390) y muchos reales (×3): dibujar
+a una resolución fija de ×1 se ve borroso. Cada nivel de calidad tiene, además de su tope de resolución (`prCap`), un
+presupuesto de píxeles (`px` en `src/core/quality.js`: 0,6 M en low, 1,3 M en medium, 2,3 M en high, 3,6 M en
+ultra) y `pixelRatioCap()` da el mayor de los dos sin pasar de los píxeles reales de la pantalla: un móvil en medium
+dibuja a 1677×775 en vez de 844×390 y un monitor de 1080p sigue exactamente igual que antes. La resolución dinámica
+(`ResolutionGovernor`) baja desde ahí si el equipo no llega, y `setCap()` le pone el tope nuevo cuando la ventana
+cambia de tamaño o el dispositivo se gira.
+
 ## Colisiones
 
 Nada atraviesa las paredes: al andar (tecla G) o volar, la cámara se para en fachadas, muros, vallas, árboles, farolas,
