@@ -22,6 +22,41 @@ Calidad: `?q=low|medium|high|ultra` (se recuerda en ese navegador; `?q=auto` vue
 Probar desde otro dispositivo de la red local (móvil, tablet): `python3 tools/serve_lan.py` y abrir la dirección
 que imprime (solo sirve los ficheros del juego). En pantallas táctiles aparecen un joystick y botones.
 
+## Colisiones
+
+Nada atraviesa las paredes: al andar (tecla G) o volar, la cámara se para en fachadas, muros, vallas, árboles, farolas,
+coches aparcados y mobiliario, resbala a lo largo de ellos y se posa en los tejados. `?col=0` lo desactiva para
+inspeccionar el mapa por dentro.
+
+Es parte del motor del mapa, para que todos los juegos hechos sobre él lo tengan sin rehacerlo:
+
+- `src/world/collision.js`: lo sólido del mapa con su altura, en una rejilla de 8 m. `extractStatics(paquetes, alturaDelTerreno)`
+  antes de que edificios y calles consuman los paquetes; después `statics.move()` (un círculo que anda o vuela),
+  `statics.sweep()` / `blocked()` (primer obstáculo, línea de visión), `statics.roofAt()` (tejado bajo un punto) y
+  `contacts()` (una caja orientada: un vehículo).
+- `src/world/ground.js`: altura y tipo de suelo (calzada, acera, plataforma única, campo), con el bordillo de 14 cm;
+  `roll()` da la altura para una rueda en marcha, con los pliegues del terreno (triángulos de 4 m) suavizados.
+- `src/world/crossings.js`: `openCrossings(muros, vectores)` abre las calles donde las cruza un puente. El mapa
+  todavía dibuja los puentes a ras de suelo, y los quitamiedos, vallas y medianas de la vía de arriba caían
+  atravesados en la de abajo (no se podía seguir la avenida del Mar bajo la autopista). Corta lo que cruza cualquiera
+  de las dos calzadas en los 302 cruces con puentes y deja lo que corre a lo largo. Se llama al cargar, antes de
+  `extractStatics()` y de las calles, para que lo que se ve y lo que choca coincidan.
+- `src/world/bridges.js`: tableros de puente. El relieve es suelo desnudo y bajo cada puente hay un hueco (la avenida
+  del Mar sobre la autovía de Castelldefels era un agujero de 6,5 m). `findDecks()` encuentra los 111 huecos entre
+  estribos y `new Decks(lista)` da su altura; `new Ground(terreno, statics, decks)` los cuenta como suelo solo si
+  alguien los marca (`decks.along(camino)` marca los puentes por los que pasa un camino, no los que cruza por
+  debajo; `decks.rails()` da sus pretiles para las colisiones) y `ground.level()` es el terreno o el tablero.
+  `src/world/bridgeMeshes.js` dibuja la losa con su calzada, líneas y pretiles. El mapa aún no los dibuja todos:
+  hay que repasarlos uno a uno contra la realidad (`node tools/review/cruces/puentes.mjs` los lista).
+- `src/render/exposure.js`: `autoExp.window = [x0, y0, x1, y1]` (fracciones de la imagen desde abajo a la izquierda)
+  cambia la zona que mide la exposición automática; `null` vuelve al 60 % inferior. Para vistas en que parte de la
+  imagen no es la escena (desde dentro de un coche se mide por el parabrisas).
+
+Pruebas: `node tools/review/cruces/cruces.mjs [x z radio]` (cruces abiertos y metros de muro cortados; con un punto,
+qué desaparece a su alrededor), `node tools/review/colision/prueba.mjs` (miles de paseos y vuelos al azar sin navegador) y
+`node tools/review/shot/colision.mjs` (en el navegador: contra una fachada, a lo largo de ella, volando, sobre un tejado
+y contra un coche aparcado).
+
 ## Subir a GitHub
 
 `bash subir_a_github.sh`: hace el commit con tu identidad, lo sube al repositorio `gavacity` (o al que elijas) y,

@@ -17,6 +17,10 @@ export class AutoExposure {
     this.every = opts.every ?? 4;
     this.scale = 1.0;                 // multiplies the base exposure of the sky model
     this.min = 0.3; this.max = 3.0;
+    // what is metered, as [x0, y0, x1, y1] in fractions of the canvas from its bottom-left corner; null = the lower
+    // 60 % (above). A game sets it when something that is not the scene fills that part of the picture: from the
+    // driver's seat the lower half is the dashboard, and the street is what shows through the windscreen
+    this.window = null;
     this.enabled = opts.enabled ?? true;
     this.frame = 0;
     this.measured = NaN;
@@ -64,7 +68,9 @@ export class AutoExposure {
     gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._full.fb);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this._small.fb);
-    gl.blitFramebuffer(0, 0, W, Math.round(H * 0.6), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    const win = this.window;
+    if (win) gl.blitFramebuffer(Math.round(W * win[0]), Math.round(H * win[1]), Math.round(W * win[2]), Math.round(H * win[3]), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    else gl.blitFramebuffer(0, 0, W, Math.round(H * 0.6), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._small.fb);
     gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, this.px);
     // leave both bindings at the canvas, as three.js expects after rendering to it (no resetState: it would also

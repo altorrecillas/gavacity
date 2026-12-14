@@ -12,6 +12,8 @@ import { Trees, treeUniforms } from './world/trees.js';
 import { Cars } from './world/cars.js';
 import { Props } from './world/props.js';
 import { Landmarks, excludeWalls } from './world/landmarks.js';
+import { extractStatics } from './world/collision.js';
+import { openCrossings } from './world/crossings.js';
 import { FlyCam } from './debug/flycam.js';
 import { TouchPad } from './debug/touchpad.js';
 import { facadeUniforms } from './world/buildingMaterials.js';
@@ -91,6 +93,11 @@ async function boot() {
   const autoExp = new AutoExposure(renderer, { enabled: params.get('ae') !== '0', target: params.has('aet') ? +params.get('aet') : undefined });
   const water = new Water(terrain);
   scene.add(water.mesh);
+  // what is solid in the map (world/collision.js), read from the packs before the engine takes them: the camera
+  // does not go through walls, and the games built on this map get their collisions from the same place
+  // bridges are drawn flat: without this the barriers of the road above close the road below (Av. del Mar under the C-32)
+  console.info('crossings opened', openCrossings(wpack, vpack).crossings);
+  const statics = extractStatics({ bpack, wpack, cpack, ppack, tpack, vpack, spack }, (x, z) => terrain.heightAt(x, z));
   const buildings = new Buildings(bpack);
   await buildings.init();
   scene.add(buildings.group);
@@ -146,7 +153,8 @@ async function boot() {
     trees.group.traverse((o) => { if (o.isMesh && !(o.material.alphaTest > 0)) o.material = green; });
   }
 
-  const fly = new FlyCam(camera, canvas, (x, z) => terrain.heightAt(x, z));   // never under eye height; G = walk
+  const fly = new FlyCam(camera, canvas, (x, z) => terrain.heightAt(x, z), statics);   // never under eye height, never through walls; G = walk
+  if (params.get('col') === '0') fly.collide = false;                            // ?col=0: fly through everything (inspection)
   if (params.has('eye')) fly.setEye(+params.get('eye'));                         // eye height over the sidewalk, m
   if (navigator.maxTouchPoints > 0) new TouchPad(fly, canvas);                   // phones/tablets: stick + drag to look
   const cam = (params.get('cam') || '-1540,60,-1500,0.6,-0.25').split(',').map(Number);
@@ -166,7 +174,7 @@ async function boot() {
   // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
   const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
   const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: Math.min(devicePixelRatio, Q.prCap), min: Q.prMin });
-  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor };
+  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor, statics };
   // a lost WebGL context (GPU reset, driver update, a phone reclaiming memory): three.js restores its own objects
   // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas, SSAO: their
   // own listeners). On the loss the scene's GL bookkeeping is released, or disposing anything that lived through it
