@@ -6,6 +6,9 @@ import { gradeInverse } from './grade.js';
 // the scene), with the camera curve of grade.js undone first (a camera meters the light, not its JPEG), is driven
 // toward a target calibrated on Street View captures of Gavà. The correction is smoothed like eye adaptation, fast
 // while the world is still loading.
+// The read-back is asynchronous (WebGL2 pixel-pack buffer + fence, collected a frame or two later): a plain
+// readPixels makes the CPU wait for the GPU to finish the whole frame, every fourth frame, which on a phone is an
+// uneven frame cadence of its own (the CPU / GPU overlap lost on those frames). Same pixels, same metering.
 export class AutoExposure {
   constructor(renderer, opts = {}) {
     this.renderer = renderer;
@@ -28,17 +31,42 @@ export class AutoExposure {
     this.ungrade = gradeInverse();     // after installGrade(): meter the light before the camera curve (grade.js)
     this._small = this._target(this.w, this.h);
     this._full = null; this._fw = 0; this._fh = 0;
+    this._pbo = this._pack(); this._sync = null;
     // A lost WebGL context takes these raw framebuffers with it: three.js restores its own objects, not ours. Without
     // this the blits below fail (INVALID_OPERATION) and readPixels silently reads the 32x18 bottom-left corner of the
     // frame instead, so the exposure follows a patch of road. Seen 2026-12-08 in the headless Vulkan harness, where
     // the context is lost and restored once at boot; any browser can lose it (GPU reset, driver update, mobile).
     const cv = renderer.domElement;
-    cv.addEventListener('webglcontextlost', () => { this._lost = true; });
+    cv.addEventListener('webglcontextlost', () => { this._lost = true; this._sync = null; });
     cv.addEventListener('webglcontextrestored', () => {
       this._lost = false;
       this._small = this._target(this.w, this.h);
       this._full = null; this._fw = 0; this._fh = 0;
+      this._pbo = this._pack(); this._sync = null;
     });
+  }
+
+  _pack() {
+    const gl = this.gl;
+    if (typeof gl.fenceSync !== 'function') return null;          // WebGL 1: synchronous read-back
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, this.px.byteLength, gl.STREAM_READ);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return b;
+  }
+
+  // the read-back asked for a frame or two ago, if the GPU has got there: true when this.px holds it
+  _collect() {
+    const gl = this.gl, s = this._sync;
+    if (!s) return false;
+    const st = gl.getSyncParameter(s, gl.SYNC_STATUS);
+    if (st !== gl.SIGNALED) { if (gl.isSync(s)) return false; this._sync = null; return false; }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this._pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.px);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.deleteSync(s); this._sync = null;
+    return true;
   }
 
   _target(w, h) {
@@ -55,7 +83,9 @@ export class AutoExposure {
 
   // call right after rendering the frame to the canvas
   update(dt) {
-    if (!this.enabled || this._lost || (this.frame++ % this.every)) return;
+    if (!this.enabled || this._lost) return;
+    if (this._collect()) this._meter(dt);
+    if (this.frame++ % this.every || this._sync) return;
     const gl = this.gl;
     const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
     if (!this._full || this._fw !== W || this._fh !== H) {
@@ -72,11 +102,26 @@ export class AutoExposure {
     if (win) gl.blitFramebuffer(Math.round(W * win[0]), Math.round(H * win[1]), Math.round(W * win[2]), Math.round(H * win[3]), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     else gl.blitFramebuffer(0, 0, W, Math.round(H * 0.6), 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._small.fb);
-    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, this.px);
+    let now = !this._pbo;
+    if (!now) {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this._pbo);
+      // (re-specified each time: writing again into the copy Chrome keeps of the last read-back makes it drop that
+      // copy, with a performance warning on every read)
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, this.px.byteLength, gl.STREAM_READ);
+      gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this._sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (this._sync) gl.flush(); else now = true;
+    }
+    if (now) gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, this.px);
     // leave both bindings at the canvas, as three.js expects after rendering to it (no resetState: it would also
     // forget the reversed depth buffer setup)
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    if (now) this._meter(dt);
+  }
+
+  _meter(dt) {
     let s = 0;
     const n = this.w * this.h;
     for (let i = 0; i < n; i++) {

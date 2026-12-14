@@ -96,6 +96,12 @@ export function detectTier(params) {
 // raised (×1.15) towards the cap for as long as that costs no frame time. An up-step that costs >6% (and
 // drops below ~58 fps) is undone too. Each undone step backs that direction off for 30 s, doubling up to
 // 4 min while the answer stays the same, so a settled level is only re-probed now and then. Off with ?pr=.
+// Every step re-allocates the canvas and the post-process targets, which on a phone is a hitch of its own: once
+// three trials have been judged the governor settles for 20 s, and in that time it only steps down if the frame
+// gets 30% slower than when it settled (a heavier scene; not merely "below the target", which a phone that runs at
+// 30 fps always is). restart() (a new scene: the game entering a race) lets it move quickly again. relaxed (menus,
+// title screens: a steady picture matters more there than a sharp one) never steps up and steps down only below
+// ~25 fps, two windows in a row (one with a screen change in it is not a slow device).
 export class ResolutionGovernor {
   constructor(renderer, { cap, min, targetFps = 50 }) {
     this.r = renderer; this.cap = cap; this.min = min;
@@ -106,7 +112,10 @@ export class ResolutionGovernor {
     this.noDownUntil = 0; this.noUpUntil = 0; this.downWait = 30000; this.upWait = 30000;
     this.pixelFree = false;         // last trial showed the frame time does not depend on the pixel count
     this.freeMs = 0;                //   ... at this frame time
+    this.judged = 0; this.calmUntil = 0; this.settledMs = 0;
+    this.relaxed = false; this.slowRun = 0;
   }
+  restart() { this.judged = 0; this.calmUntil = 0; this.settledMs = 0; this.acc = 0; this.n = 0; this.good = 0; }
   set(pr) {
     this.pr = pr;
     this.r.setPixelRatio(pr); this.r.setSize(innerWidth, innerHeight);
@@ -126,6 +135,7 @@ export class ResolutionGovernor {
     if (t) {
       if (t.skip-- > 0) return;                         // the window right after a resize carries its hitches
       this.trial = null;
+      if (++this.judged >= 3) { this.calmUntil = nowMs + 20000; this.settledMs = 0; }
       if (t.down) {
         if (avg > t.base * 0.93) {
           this.set(t.from); this.pixelFree = true; this.freeMs = t.base;
@@ -141,11 +151,18 @@ export class ResolutionGovernor {
     if (this.pixelFree && avg > this.freeMs * 1.15) {   // the scene got heavier since: the old answer is stale
       this.pixelFree = false; this.noDownUntil = 0; this.downWait = 30000;
     }
-    if (avg > this.slowMs && this.pr > this.min + 0.01 && nowMs > this.noDownUntil) {
-      this.good = 0;
+    const slowMs = this.relaxed ? Math.max(this.slowMs, 40) : this.slowMs;
+    this.slowRun = avg > slowMs ? this.slowRun + 1 : 0;
+    if (nowMs < this.calmUntil) {                       // settled: the first window after the last trial is the reference
+      if (!this.settledMs) { this.settledMs = avg; return; }
+      if (!(avg > Math.max(slowMs, this.settledMs * 1.3) && this.pr > this.min + 0.01 && nowMs > this.noDownUntil)) return;
+    }
+    if (this.relaxed && this.slowRun < 2) return;
+    if (avg > slowMs && this.pr > this.min + 0.01 && nowMs > this.noDownUntil) {
+      this.good = 0; this.slowRun = 0;
       this.trial = { from: this.pr, base: avg, down: true, skip: 1 };
       this.set(Math.max(this.min, this.pr * 0.85));
-    } else if (this.pr < this.cap - 0.01 && nowMs > this.noUpUntil && (avg < this.fastMs || this.pixelFree)) {
+    } else if (!this.relaxed && this.pr < this.cap - 0.01 && nowMs > this.noUpUntil && (avg < this.fastMs || this.pixelFree)) {
       if (++this.good >= 2) {
         this.good = 0;
         this.trial = { from: this.pr, base: avg, down: false, skip: 1 };

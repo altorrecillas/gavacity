@@ -28,7 +28,19 @@ presupuesto de píxeles (`px` en `src/core/quality.js`: 0,6 M en low, 1,3 M en m
 ultra) y `pixelRatioCap()` da el mayor de los dos sin pasar de los píxeles reales de la pantalla: un móvil en medium
 dibuja a 1677×775 en vez de 844×390 y un monitor de 1080p sigue exactamente igual que antes. La resolución dinámica
 (`ResolutionGovernor`) baja desde ahí si el equipo no llega, y `setCap()` le pone el tope nuevo cuando la ventana
-cambia de tamaño o el dispositivo se gira.
+cambia de tamaño o el dispositivo se gira. Cada escalón es un tirón en un móvil (rehace el lienzo y los búferes del
+posproceso): tras tres pruebas se asienta 20 s y en ese tiempo solo baja si los fotogramas van un 30 % más lentos que
+al asentarse; `restart()` lo deja buscar de nuevo (otra escena) y `relaxed = true` (menús de un juego hecho sobre el
+mapa) no sube nunca y solo baja por debajo de unos 25 fps.
+
+**Sin tirones al llegar el mapa.** Las manzanas y calles que construyen los workers no se enseñan todas el fotograma en
+que llegan: `uploadNextFrame(mesh, { spread: true })` (`src/world/gpuOnly.js`) las pone en cola y cada fotograma
+enseña unas pocas según la calidad (de 1 MB y 3 mallas en low a 8 MB y 14 en ultra), que es cuando suben a la
+gráfica; antes llegaban a subirse cien de golpe (tirones de hasta 57 ms con el procesador de un móvil).
+`uploadsWaiting()` y `uploadsPending(x, z, r)` dicen cuántas esperan, y `idle()` / `done` de edificios y calles
+cuentan con ellas. La exposición automática (`src/render/exposure.js`) lee su imagen de 32×18 de forma asíncrona (un
+búfer de lectura y una valla, recogidos un fotograma o dos después): con `readPixels` normal la CPU esperaba a que la
+gráfica acabara el fotograma, uno de cada cuatro.
 
 ## Colisiones
 

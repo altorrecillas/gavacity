@@ -1,7 +1,7 @@
 // Street-level geometry manager: raised sidewalks, curbs, road markings, zebra crossings.
 import * as THREE from 'three';
 import { clipUniforms, CLIP_GLSL } from './clip.js';
-import { gpuOnly, uploadNextFrame, lostGeometry } from './gpuOnly.js';
+import { gpuOnly, uploadNextFrame, lostGeometry, uploadsWaiting } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { NOISE_GLSL } from '../render/glsl.js';
 
@@ -353,18 +353,19 @@ export class Streets {
     this.pend.delete(m.chunk);
     if (this._dist(m.chunk, this._cx, this._cz) > this.dropDist) return;   // the camera moved on while it was being built
     const e = {};
-    const add = (d, mat, name, shadow) => {
+    // (spread: shown as the per-frame upload budget allows, see gpuOnly.js; walls and fences are toggled by _vis)
+    const add = (d, mat, name, shadow, spread = true) => {
       if (!d.idx.length) return null;
       const mesh = new THREE.Mesh(this._geo(d), mat);
       mesh.receiveShadow = true; mesh.castShadow = shadow; mesh.name = name; mesh.matrixAutoUpdate = false;
-      uploadNextFrame(mesh);
+      uploadNextFrame(mesh, { spread });
       this.group.add(mesh); return mesh;
     };
     e.side = add(m.side, this.mat, 'sidewalk' + m.chunk, false);
     e.curb = add(m.curb, this.mat, 'curb' + m.chunk, false);
     e.mark = add(m.mark, this.markMat, 'marks' + m.chunk, false);
-    e.wall = add(m.wall, this.wallMat, 'walls' + m.chunk, true);
-    e.fence = add(m.fence, this.fenceMat, 'fences' + m.chunk, false);
+    e.wall = add(m.wall, this.wallMat, 'walls' + m.chunk, true, false);
+    e.fence = add(m.fence, this.fenceMat, 'fences' + m.chunk, false, false);
     const c = this.sw.meta.chunk, i = m.chunk % c.nx, j = Math.floor(m.chunk / c.nx);
     e.cx = c.x0 + (i + 0.5) * c.size; e.cz = c.z0 + (j + 0.5) * c.size;
     if (this._cam) this._vis(e);
@@ -425,7 +426,7 @@ export class Streets {
   // true once every chunk the camera at its current position needs is built (render harness waits on this)
   idle(camera) {
     if (camera) this.requestAll(camera.position.x, camera.position.z);
-    return !this.busy && !this.queue.length;
+    return !this.busy && !this.queue.length && !uploadsWaiting();
   }
-  get done() { return !this.busy && !this.queue.length && this._sx !== Infinity; }
+  get done() { return !this.busy && !this.queue.length && this._sx !== Infinity && !uploadsWaiting(); }
 }

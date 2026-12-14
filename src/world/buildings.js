@@ -1,6 +1,6 @@
 // Main-thread manager for building chunks (built in a worker, streamed nearest-first).
 import * as THREE from 'three';
-import { gpuOnly, uploadNextFrame, lostGeometry } from './gpuOnly.js';
+import { gpuOnly, uploadNextFrame, lostGeometry, uploadsWaiting } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { makeFacadeMaterial, makeRoofMaterial, makeBalconyMaterial, facadeUniforms } from './buildingMaterials.js';
 
@@ -98,7 +98,8 @@ export class Buildings {
     const m = new THREE.Mesh(g, mat);
     m.castShadow = true; m.receiveShadow = true; m.name = name;
     m.matrixAutoUpdate = false;
-    uploadNextFrame(m);
+    // walls and roofs: shown as the per-frame upload budget allows; balconies and railings are toggled by update()
+    uploadNextFrame(m, { spread: mat === this.facadeMat || mat === this.roofMat });
     this.group.add(m);
     return m;
   }
@@ -169,8 +170,8 @@ export class Buildings {
   // true once everything the camera at its current position needs is built (render harness waits on this)
   idle(camera) {
     if (camera) this.requestAll(camera.position.x, camera.position.z);
-    return !this.busy && !this.queue.length && this.chunks.size >= this.total;
+    return !this.busy && !this.queue.length && this.chunks.size >= this.total && !uploadsWaiting();
   }
 
-  get done() { return !this.busy && !this.queue.length && this.chunks.size >= this.total; }
+  get done() { return !this.busy && !this.queue.length && this.chunks.size >= this.total && !uploadsWaiting(); }
 }

@@ -1,3 +1,5 @@
+import { Q } from '../core/quality.js';
+
 // Drop the CPU copy of a geometry's vertex and index arrays once WebGL has uploaded them.
 // three.js keeps them by default: for the whole town that was ~680 MB of JS memory duplicating what the GPU holds.
 // Compute bounding volumes before calling this; nothing may read geometry.attributes.*.array afterwards
@@ -23,9 +25,59 @@ export function lostGeometry(geo) {
 
 // A mesh is uploaded to the GPU only when it is first drawn, so the arrays of chunks that never came into view
 // would stay in memory. Skip frustum culling for the first frame: every new mesh is drawn (and uploaded) once.
+//
+// Spread over frames: the workers hand over chunks in batches (six to eight at a time, and hundreds of them while the
+// town fills in at start-up). Drawing and uploading a whole batch in one frame was a visible hitch on phones (up to
+// 57 ms at 4× CPU throttle: gavacircuit tools/test/fluidez.mjs). A mesh handed over with { spread: true } is added
+// hidden and shown when the per-frame budget (bytes and meshes, by quality tier) allows, in arrival order (the
+// workers send nearest first). A caller that toggles the mesh's visibility itself must not use spread.
 function afterFirst() { this.frustumCulled = true; delete this.onAfterRender; }
-export function uploadNextFrame(mesh) {
+const BUDGET = { low: [1.0e6, 3], medium: [2.0e6, 4], high: [4.0e6, 8], ultra: [8.0e6, 14] };
+const waiting = [];
+let pumping = false;
+function bytesOf(geo) {
+  let b = geo.index && geo.index.array ? geo.index.array.byteLength : 0;
+  for (const a of Object.values(geo.attributes)) if (a.array) b += a.array.byteLength;
+  return b;
+}
+function pump() {
+  pumping = false;
+  const [maxB, maxN] = BUDGET[Q.tier] || BUDGET.high;
+  let b = 0, n = 0;
+  while (waiting.length && n < maxN && (n === 0 || b < maxB)) {
+    const m = waiting.shift();
+    if (!m.parent || m.userData.spreadGone) continue;      // dropped (or disposed) before its turn
+    m.visible = true; delete m.userData.spread;
+    b += bytesOf(m.geometry); n++;
+  }
+  if (waiting.length) { pumping = true; requestAnimationFrame(pump); }
+}
+function gone() { this.userData.spreadGone = true; }
+export function uploadNextFrame(mesh, { spread = false } = {}) {
   mesh.frustumCulled = false;
   mesh.onAfterRender = afterFirst;
+  if (spread && typeof requestAnimationFrame === 'function') {
+    mesh.visible = false; mesh.userData.spread = true;
+    mesh.geometry.addEventListener('dispose', gone.bind(mesh));
+    waiting.push(mesh);
+    if (!pumping) { pumping = true; requestAnimationFrame(pump); }
+  }
   return mesh;
+}
+// meshes still waiting for their frame, anywhere (Buildings / Streets idle() and done wait on 0)
+export function uploadsWaiting() {
+  let n = 0;
+  for (const m of waiting) if (m.parent && !m.userData.spreadGone) n++;
+  return n;
+}
+// meshes still waiting for their frame within r m of (x, z) (needs geometry.boundingSphere): a game waits on 0
+// before showing a place it has just loaded
+export function uploadsPending(x, z, r = 300) {
+  let n = 0;
+  for (const m of waiting) {
+    if (!m.parent || m.userData.spreadGone) continue;
+    const s = m.geometry.boundingSphere;
+    if (!s || Math.hypot(s.center.x - x, s.center.z - z) < r + s.radius) n++;
+  }
+  return n;
 }
