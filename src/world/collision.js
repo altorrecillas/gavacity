@@ -245,8 +245,9 @@ export class Statics {
   }
 
   // first hit of the segment a→b with anything overlapping the heights yLo..yHi: 0..1 along it, 1 = clear.
-  // small = false leaves out bollards, bins, sign posts and benches.
-  sweep(ax, az, bx, bz, yLo = -Infinity, yHi = Infinity, small = true) {
+  // small = false leaves out bollards, bins, sign posts and benches; omit = bit mask of circle kinds to see through
+  // (1 << CIR.TREE | 1 << CIR.POLE: trees and lamp posts stop nothing for this query; same in contacts() below).
+  sweep(ax, az, bx, bz, yLo = -Infinity, yHi = Infinity, small = true, omit = 0) {
     const dx = bx - ax, dz = bz - az;
     const q = this.query((ax + bx) / 2, (az + bz) / 2, Math.max(Math.abs(dx), Math.abs(dz)) / 2 + 1);
     const S = this.seg, C = this.cir, B = this.box;
@@ -261,7 +262,7 @@ export class Statics {
     const l2 = dx * dx + dz * dz || 1e-12;
     for (const i of q.cir) {
       const o = i * CIRN;
-      if (C[o + 4] >= yHi || C[o + 5] <= yLo || (!small && C[o + 3] === CIR.SMALL)) continue;
+      if (C[o + 4] >= yHi || C[o + 5] <= yLo || (!small && C[o + 3] === CIR.SMALL) || (omit >> C[o + 3]) & 1) continue;
       const fx = ax - C[o], fz = az - C[o + 1], r = C[o + 2];
       const b = fx * dx + fz * dz, c = fx * fx + fz * fz - r * r, disc = b * b - l2 * c;
       if (disc < 0) continue;
@@ -282,7 +283,7 @@ export class Statics {
     return best;
   }
   // is there something solid between two points? (line of sight: a chase camera, an AI)
-  blocked(ax, az, bx, bz, yLo = -Infinity, yHi = Infinity) { return this.sweep(ax, az, bx, bz, yLo, yHi, false) < 1; }
+  blocked(ax, az, bx, bz, yLo = -Infinity, yHi = Infinity, omit = 0) { return this.sweep(ax, az, bx, bz, yLo, yHi, false, omit) < 1; }
 
   // push a circle of radius r at `p` ({x, z}, changed in place) out of whatever it overlaps in yLo..yHi.
   // Returns true when it touched something.
@@ -450,7 +451,7 @@ const _bb = { nx: 0, nz: 0, d: 0, px: 0, pz: 0 };
 // every contact of the box with what overlaps the heights yLo..yHi; returns the shared buffer
 // { n, nx, nz, d, px, pz, kind }. kind: SEG.* for segments, 10 + CIR.* for posts and trees, 20 + BOX.* for boxes.
 // small = false leaves out bollards, bins, sign posts and benches.
-export function contacts(statics, x, z, fx, fz, hl, hw, yLo = -Infinity, yHi = Infinity, small = false) {
+export function contacts(statics, x, z, fx, fz, hl, hw, yLo = -Infinity, yHi = Infinity, small = false, omit = 0) {
   _c.n = 0;
   const R = Math.hypot(hl, hw) + 0.5;
   const q = statics.query(x, z, R);
@@ -458,7 +459,7 @@ export function contacts(statics, x, z, fx, fz, hl, hw, yLo = -Infinity, yHi = I
   for (const i of q.seg) { const o = i * SEGN; if (S[o + 6] < yHi && S[o + 7] > yLo) segBox(S[o], S[o + 1], S[o + 2], S[o + 3], x, z, fx, fz, hl, hw, S[o + 4]); }
   for (const i of q.cir) {
     const o = i * CIRN;
-    if (C[o + 4] >= yHi || C[o + 5] <= yLo || (!small && C[o + 3] === CIR.SMALL)) continue;
+    if (C[o + 4] >= yHi || C[o + 5] <= yLo || (!small && C[o + 3] === CIR.SMALL) || (omit >> C[o + 3]) & 1) continue;
     cirBox(C[o], C[o + 1], C[o + 2], x, z, fx, fz, hl, hw, 10 + C[o + 3]);
   }
   for (const i of q.box) {
