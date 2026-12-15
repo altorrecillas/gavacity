@@ -54,6 +54,12 @@ Es parte del motor del mapa, para que todos los juegos hechos sobre él lo tenga
   antes de que edificios y calles consuman los paquetes; después `statics.move()` (un círculo que anda o vuela),
   `statics.sweep()` / `blocked()` (primer obstáculo, línea de visión), `statics.roofAt()` (tejado bajo un punto) y
   `contacts()` (una caja orientada: un vehículo).
+- `src/world/townMap.js`: el plano de la ciudad para minimapas y mapas: el mar, parques y demás zonas, las plantas de
+  los 37.848 edificios, las calles por clase y con su anchura real, rieras y vías del tren, y los nombres de barrios y
+  sitios. `extractTownMap(paquetes, alturaDelTerreno)` antes de que edificios y calles consuman los paquetes; después
+  `plan.prepare()` (cada fotograma: dibuja por pasos los trozos que faltan, sin parar la imagen) y `plan.draw(ctx, …)`
+  en un lienzo 2D que ya lleva la escala y el giro que se quiera; `plan.streetAt(x, z, rumbo)` da la calle bajo un
+  punto, `plan.areaAt()` el barrio y `plan.townOf(calle)` el municipio (Gavà, Viladecans o Castelldefels).
 - `src/world/ground.js`: altura y tipo de suelo (calzada, acera, plataforma única, campo), con el bordillo de 14 cm;
   `roll()` da la altura para una rueda en marcha, con los pliegues del terreno (triángulos de 4 m) suavizados.
 - `src/world/crossings.js`: `openCrossings(muros, vectores)` abre las calles donde las cruza un puente. El mapa
@@ -76,6 +82,166 @@ Pruebas: `node tools/review/cruces/cruces.mjs [x z radio]` (cruces abiertos y me
 qué desaparece a su alrededor), `node tools/review/colision/prueba.mjs` (miles de paseos y vuelos al azar sin navegador) y
 `node tools/review/shot/colision.mjs` (en el navegador: contra una fachada, a lo largo de ella, volando, sobre un tejado
 y contra un coche aparcado).
+
+## Tráfico
+
+Calles para conducir y coches que circulan por ellas obedeciendo lo que enseñan los semáforos. Es parte del mapa, para
+la conducción libre del juego de carreras y lo que venga después. `?trafico=1` (o `?trafico=N`, N coches) lo enseña
+alrededor de la cámara; el texto de depuración dice cuántos coches hay y lo que cuestan.
+
+- `src/world/roadGraph.js`: la red de calles. `const grafo = buildRoadGraph(vectores, props, { heightAt, parked: coches, statics })`
+  antes de que las calles consuman el paquete de vectores (unos 370 ms con `statics`, 220 sin; no usa three.js y corre
+  también en Node). 518 km de
+  calles de las clases 1 a 9: nudos (los cruces del OSM, los extremos de cada calle y los cruces a nivel que no tienen
+  nudo, con 3 m de tolerancia porque las calles medidas con LiDAR se movieron al centro de la calzada), tramos con sus
+  carriles y su sentido (dirección única; etiqueta `lanes` o, si no, la anchura), los giros posibles en cada cruce (curvas
+  de Bézier, qué giros se cruzan, también con los de los nudos a menos de 14 m), rotondas (las marcadas y los anillos de
+  dirección única que se cierran sobre sí mismos, salvo los huecos de la mediana de una avenida), velocidad por clase
+  (en ciudad y fuera) y por curva, ceda el paso y stop de las señales R1 y R2, y los 139 semáforos unidos al tramo que
+  regulan, con su línea de parada (los que están en la esquina o al otro lado del cruce paran antes de él). Con `parked`
+  (el paquete de coches aparcados) los carriles de cada tramo se apartan de las filas de coches aparcados (y se
+  estrechan o pierden un carril si hace falta; las vías principales conservan los suyos); una calle de doble sentido
+  de hasta 120 m que no da para dos carriles junto a sus coches aparcados se queda con uno solo para los dos sentidos
+  (`grafo.edgeNarrow`), y el tráfico la pasa por turnos, un sentido cada vez, como hacen allí los conductores (los
+  tramos más largos, caminos sobre todo, conservan sus dos carriles). Con `statics` (el mundo de colisiones,
+  `world/collision.js`) los carriles también se apartan de lo que está fijo dentro de la calzada: muros, vallas,
+  barandillas, setos, fachadas, árboles, farolas, contenedores y marquesinas (no los bolardos, que se pueden pisar, ni
+  lo que queda por encima o por debajo de la calle), mirando un corte cada 3 m entre los cruces. Solo cuenta donde los
+  carriles caben apartándose (movidos, más estrechos o con uno menos); si no caben, el tramo queda como sin ello: lo fijo
+  nunca hace que una calle se pase por turnos ni que se suelte una fila de aparcados (en las piezas cortas de una plaza,
+  el que espera para entrar en una calle por turnos tapa la salida del que viene). De los 700 km de carriles, los que
+  tienen algo en medio bajan del 2,0 % al 1,6 % (`tools/review/trafico/carriles.mjs` lo mide y dice dónde, con
+  `NOSTATICS=1` para comparar; lo que queda son sobre todo avenidas con un seto o una barandilla que el eje del OSM
+  cruza y caminos entre muros, que un solo desplazamiento por tramo no resuelve). `tools/review/trafico/sim.mjs` ya
+  construye la red así.
+  `grafo.parkedInLanes` dice qué coches aparcados siguen en medio de un carril (unos 1 600 de 12 526: sobre todo
+  coches que circulaban o esperaban cuando se tomaron el LiDAR y la ortofoto, a veces cruzados en una vía principal, y
+  los que se arriman en los caminos estrechos y largos). Un juego con tráfico los quita con
+  `cars.setHidden(grafo.parkedInLanes)` (no se dibujan) y `statics.setParkedSolid(grafo.parkedInLanes, false)` (no
+  chocan); `setHidden(null)` y `setParkedSolid(lista, true)` los devuelven. Sin llamarlos, el mapa sale como siempre.
+  - Los anillos de un solo nudo (pasillos de aparcamiento), los caminos de tierra, las calles peatonales y los túneles
+    (el mapa no los dibuja) quedan fuera del tráfico; una calle que solo sigue hacia uno de ellos cuenta como fondo de
+    saco al elegir por dónde ir.
+  - `grafo.nearestLane(x, z, hx, hz, distMax)`: el carril bajo un punto (con rumbo, el que va en ese sentido).
+  - `grafo.route(ax, az, bx, bz, { metric: 'time' | 'length', cars, hx, hz })`: el camino (A*) respetando los
+    sentidos únicos y sin cambios de sentido salvo en un fondo de saco: tramos, nudos, puntos cada 3 m, longitud,
+    tiempo y nombres de las calles (el destino vale en los dos sentidos de su calle; con `hx, hz` la salida va en el
+    sentido de ese rumbo; con `cars` solo por calles del tráfico). Unos 0,5 ms por camino.
+  - `grafo.spawnPoints(n, { x, z, r, minGap })`: puntos repartidos por las calles, para salidas y pruebas.
+  - `grafo.lanePoint(tramo, carril, u)`, `grafo.movements(nudo)`, `grafo.signals`, `grafo.stopsOf(tramo)`.
+  - `signalState(fase, t)`: 0 verde, 1 ámbar, 2 rojo, el mismo ciclo de 60 s que pintan las lentes de `props.js`
+    (verde 26 s, ámbar 3, rojo 31; la fase de cada semáforo es la de su prop).
+- `src/world/traffic.js`: el tráfico.
+  `const trafico = new Traffic(grafo, { scene, models: await loadTrafficModels('assets/models/cars.glb'), count, radius, signalTime })`;
+  cada fotograma `trafico.update(dt, foco, externos)`; `trafico.boxes` (Float32Array, 10 números por coche: x, y, z,
+  rumbo hx, hz, medio largo, medio ancho, alto, velocidad, índice; `trafico.count` cajas); `trafico.dispose()`.
+  - Conducen con el modelo IDM: siguen al de delante, se paran en rojo y en ámbar si les da tiempo, ceden al entrar en
+    las rotondas y en los cruces (la vía principal primero, quien gira a la izquierda cede, luego quien llegó antes),
+    no entran en un cruce del que no pueden salir y nunca se atraviesan (miran su camino contra las cajas de los demás;
+    esperan un poco antes de la línea donde los giros de los otros les pasarían rozando, `movimiento.hold`, y se
+    arriman a la derecha cuando uno viene de frente muy cerca). Los atascos en círculo se deshacen solos; un coche atascado mucho rato se retira cuando no se ve. Eligen por dónde
+    seguir en cada cruce (más las calles principales, seguir recto y por la misma calle); casi nunca dan la vuelta (ni
+    cambio de sentido ni por el hueco de una mediana) y no se meten en fondos de saco.
+  - Aparecen y desaparecen alrededor del foco y fuera de la vista: coches y radio según el nivel de calidad (low 16 en
+    210 m, medium 28 en 260 m, high 42 en 320 m, ultra 56 en 380 m). `trafico.camera = camara` basta para lo de la vista;
+    un juego puede dar su propia prueba con `trafico.visible = (x, y, z) => …`.
+  - Los mismos modelos y colores que los coches aparcados, instanciados por tipo y distancia, con luces de freno,
+    intermitentes y luces de noche (`trafico.lights` de 0 a 1).
+  - Los coches del juego: `externos` es una lista de `{ x, z, y, hx, hz, v, len, wid }`. Frenan ante ellos, se apartan
+    si uno viene rápido por detrás y pitan si les cierran el paso (`trafico.onHorn = (x, y, z, i) => …`).
+  - `trafico.stats` (coches, milisegundos de la simulación y de las instancias, retirados y por qué) y
+    `trafico.explain(coche)` (por qué está parado y a quién cede).
+  - Coches que se lleva el juego (un choque los saca de su carril): `trafico.loosen(i)` deja el coche `i` fuera de las
+    reglas (suelta lo que ocupaba en los cruces y calles estrechas, pone los cuatro intermitentes) y sigue en
+    `trafico.boxes`, así que los demás frenan ante él; el juego lo mueve con `trafico.setPose(i, x, y, z, ejes, v)`
+    (ejes: hacia delante, arriba y a la derecha del modelo, 9 números). Se retira solo cuando nadie lo ve y lleva unos
+    segundos quieto, o con `trafico.remove(i)`.
+
+Coste medido: el grafo, unos 230 ms una vez al cargar (los giros de cada cruce se hacen cuando el tráfico llega a él;
+los 16 908 del mapa, unos 160 ms en total). La simulación sin dibujo (Node) cuesta por fotograma una mediana de 0,13 ms
+con 42 coches (high), 0,18–0,21 ms con 56 (ultra) y 0,04–0,05 ms con 16 (low), p99 por debajo de 0,5 ms. En el
+navegador (high, 42 coches): 0,25–0,30 ms de media por fotograma (simulación unos 0,27 + instancias 0,015; p95 0,4 ms,
+el reloj va a saltos de 0,1 ms), 9–15 llamadas de dibujo y de 48 000 a 127 000 triángulos más; en un móvil (844×390,
+low) 16 coches, 0,15–0,17 ms y 3–5 llamadas (medido otra vez con `statics`, el 15/12/2026). Un camino con `route`,
+unos 0,5 ms.
+
+Pruebas (en `tools/review/trafico/`): `node --import ./three-hook.mjs sim.mjs [segundos] [sitio]` simula sin navegador
+en el centro, la rotonda de la riera de Sant Llorenç, la avenida del Mar y un cruce con semáforos (solapes, carril,
+rojos saltados, atascos, coste; `N=`, `R=`, `SEED=`, `JIT=1` con fotogramas desiguales como en un navegador, y
+`WHY=1`, `OVL=1`, `MUT=1`, `TRACE=x,z,r` explican los atascos y los choques);
+`node --import ./three-hook.mjs plano.mjs x z [radio] [segundos]` dibuja el plano de la red y del tráfico en un PNG;
+`flock /tmp/claude-1000/gc-pruebas.lock nice -n 15 node trafico.mjs` lo prueba en el navegador en los mismos sitios,
+con capturas a pie de calle, desde arriba y en un móvil (844×390).
+
+## Noche y lluvia
+
+El tiempo es parte del mapa (`src/world/weather.js`, con los trozos de sombreador en `src/world/weatherShader.js`):
+noche con luna, estrellas y el resplandor del área metropolitana, farolas encendidas, ventanas y escaparates con luz,
+lluvia con suelo mojado, charcos, cortina de agua y rayos. **De día y en seco no hace nada**: cada trozo nuevo de
+los sombreadores va dentro de `if (uWxOn > 0.5)` (y lo del cielo, de `skyWx`), que vale 0 mientras no haya noche,
+lluvia ni suelo mojado, y el día sale exactamente como antes.
+
+```js
+const weather = new Weather(renderer, scene, { atmo, terrain, props, autoExp });
+weather.set({ night: 1, rain: 1, lightning: true, instant: true });  // night 0..1, rain 0..1 (wet y puddle la siguen)
+weather.update(dt, camera);                                           // cada fotograma, antes de atmo.update
+weather.patch(material) / weather.patchScene(grupo);                  // materiales que no son del mapa (coches de un juego)
+weather.setCarLights([{ x, y, z, dx, dy, dz, r, g, b, range, kind, spread }]);   // faros de un juego (hasta 12)
+weather.setGlints([{ x, y, z, gy, r, g, b, size, len }]);             // sus reflejos en el asfalto mojado
+weather.reflOut = true;   // el suelo mojado dice en su alfa (2,5..3) cuánto espejo es, para un posproceso que alargue los reflejos
+weather.onLightning = (segundosHastaElTrueno, fuerza) => { … };      // para el sonido
+```
+
+En la página: `?hora=noche` (o `anochecer`), `?lluvia=1` (o 0..1), `?mojado=1` (suelo mojado sin lluvia), `?rayos=1`.
+Por ejemplo http://127.0.0.1:8151/?hora=noche&lluvia=1&rayos=1.
+
+- **Farolas** (las ~21 500 de `props`): cada una pinta su charco de luz en una textura vista desde arriba (520 m
+  alrededor de la cámara en alta, 420 en media, 320 en baja; se rehace solo al moverse un octavo de ella) y los
+  materiales del suelo, las fachadas, los árboles y los coches la leen como una luz más, con la altura media de las
+  farolas guardada en el canal alfa para que una fachada se ilumine hasta su altura y no más. Sodio naranja en unas
+  zonas, LED neutro o cálido en otras (por manzanas de 190 m), alguna fundida. La bombilla se ve como un halo de cara
+  a la cámara (más grande con lluvia) y en el suelo mojado cada farola deja su reflejo alargado hacia quien mira.
+  En calidad baja y media la luz de las farolas es solo difusa (`WX_CHEAP`); en alta y ultra, con brillo.
+- **Ventanas** (`buildingMaterials.js`): de noche se encienden un tercio, cálidas, blancas o frías, alguna con el
+  parpadeo de la tele y cortinas; los portales, los escaparates (la mayoría cerrados) y los rótulos.
+- **Lluvia**: el suelo se oscurece y brilla según lo que absorbe cada cosa (asfalto, acera, tierra, tejas, fachadas),
+  con charcos donde el suelo es llano que reflejan y tienen ondas; los coches aparcados y los árboles, también
+  mojados. Cortina de gotas alrededor de la cámara (2 200, 5 000 o 9 000 según la calidad): trazos de menos de un
+  píxel con su borde suavizado, muy transparentes, todos con la misma inclinación y tan largos como lo que cae la
+  gota en el tiempo de la foto más un poco de lo que se mueve la cámara; casi no se ven contra el cielo oscuro y sí a
+  contraluz, junto a las farolas y en el haz de los faros. La lluvia se nota sobre todo en el suelo: los charcos son
+  casi espejos (reflejan el cielo y las fachadas también de día) y cada farola, faro, piloto o ventana deja en el
+  asfalto mojado su reflejo alargado hacia quien mira. Salpicaduras en el suelo (ninguna en baja), cielo cubierto,
+  luz gris y niebla. Rayos: un destello que ilumina las nubes y la calle y, a veces, el rayo en el horizonte.
+- **Reflejos largos** (para un juego con posproceso): con `weather.reflOut = true` las calles y el terreno escriben
+  en el alfa de la imagen, de 2,5 a 3, cuánto refleja cada punto del suelo mojado (`uWxReflOut`; apagado de serie y
+  de día en seco); el posproceso del juego estira hacia abajo, solo ahí, lo que brilla (las luces), como las estelas
+  de luz de una calle mojada de noche.
+- Lo que cambia en las piezas calibradas con fotos (todo añadido y apagado por defecto):
+  - `src/world/sky.js`: el cielo de noche y el cubierto (`SKY_WX_GLSL`, solo si `skyWx` no es cero), y
+    `atmo.setWeather({ night, overcast, rain })` / `atmo.setFlash(f)`. El cielo de noche cubierto es pardo muy
+    oscuro, con el resplandor de la ciudad hacia el horizonte. Con la noche, el sol pasa a ser la luna (luz
+    fría y muy baja), el cielo ambiente baja a lo de una noche en ciudad, la exposición base sube y las sombras del sol
+    se apagan (de noche no hay sombras de luna que se vean entre las farolas); con lluvia, luz gris y pareja, más
+    niebla. `setSun()` guarda la luz del día que calcula y, sin tiempo, la deja tal cual: el día no cambia.
+  - `src/render/exposure.js`: `autoExp.targetMul` (1 de serie) multiplica el gris al que apunta la exposición
+    automática: una foto de noche es más oscura que una de día (0,32) y una de día nublado algo menos (0,82). El
+    tiempo también acota `min`/`max` de noche para que la medida no suba la calle a brillo de día.
+  - `src/render/grade.js` no cambia.
+- Materiales de fuera del mapa: `weather.patch()` engancha la luz de farolas y faros y el mojado a cualquier
+  `MeshStandardMaterial` (la página engancha así el agua, las cortezas, el césped y los edificios singulares).
+
+Coste medido (alta, 1280×720, RTX 3060 Ti; `tools/review/shot/clima.mjs`, tres sitios de la ciudad): el tiempo no
+encarece el fotograma. De día, 13,9–15,8 ms y 286–334 llamadas de dibujo; de noche, con lluvia o las dos cosas,
+11,5–13,0 ms y 191–255 llamadas, porque bajo el cielo cubierto y de noche se apagan las sombras del sol (unas 90
+llamadas menos), que pagan la textura de las farolas, la cortina de agua (una sola llamada) y los halos. El día queda
+igual: mismas llamadas y misma exposición en seis sitios, y la diferencia de píxeles entre antes y después del
+tiempo es la de las hojas que mueve el viento. Herramientas:
+`node tools/review/shot/clima.mjs <carpeta> [A,B,C] [day,night,rain,nightrain]` (capturas y coste de cada tiempo en
+cada sitio) y `node tools/review/shot/wxdbg.mjs` (prueba pasos de JavaScript sobre la página con capturas) y, para el juego,
+`node tools/review/clima/sonda.mjs <circuito> <hora> <clima> <t> <carpeta> '<js>'…` (una carrera parada en el segundo t
+y una captura tras cada paso), siempre con
+el cerrojo (`flock /tmp/claude-1000/gc-pruebas.lock nice -n 15 …`).
 
 ## Subir a GitHub
 

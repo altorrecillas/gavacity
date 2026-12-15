@@ -4,6 +4,7 @@ import { clipUniforms, CLIP_GLSL } from './clip.js';
 import { gpuOnly, uploadNextFrame, lostGeometry, uploadsWaiting } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { NOISE_GLSL } from '../render/glsl.js';
+import { wxShader } from './weatherShader.js';
 
 const PARS_V = 'attribute float kind; attribute vec3 tint; flat varying float vKind; varying vec3 vSW; varying vec3 vTint;\n';
 const PARS_F = 'flat varying float vKind; varying vec3 vSW; varying vec3 vTint;\n' + NOISE_GLSL;
@@ -68,7 +69,13 @@ function makeStreetMaterial() {
   float stRough = rough;
 `).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = stRough;');
     sh.fragmentShader = CLIP_GLSL + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (landmarkClip(vSW)) discard;');
+    // wet: pavements soak and shine, puddles on the paved platforms and in sunken panots, little on the kerbs (they
+    // drain), soil darkens most (weatherShader.js; off by day)
+    wxShader(sh, { hAbove: '0.0', exposed: '1.0',
+      porosity: 'vKind < 0.5 ? 0.42 : vKind < 1.5 ? 0.32 : vKind < 2.5 ? 0.3 : vKind < 4.5 ? 0.15 : vKind < 5.5 ? 0.42 : vKind < 6.5 ? 0.6 : 0.15',
+      puddles: 'vKind < 0.5 ? 0.35 : vKind > 4.5 && vKind < 5.5 ? 0.6 : vKind > 2.5 && vKind < 3.5 || vKind > 6.5 ? 0.5 : 0.0' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'street7';
   return m;
 }
@@ -234,7 +241,9 @@ function makeWallMaterial() {
     vec3 grad = sign(det) * (bx * r1 + by * r2);
     if (bumpS > 0.0 && abs(det) > 1e-12) normal = normalize(abs(det) * normal - grad);
   }`);
+    wxShader(sh, { hAbove: 'vWv.x', porosity: 'type > 5.5 && type < 6.5 ? 0.2 : 0.38' });     // hedges: leaves, little
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'wall8';
   return m;
 }
@@ -290,7 +299,9 @@ function makeFenceMaterial() {
   diffuseColor.rgb = col * col;
   float fRough = rough, fMetal = metal;
 `).replace('#include <roughnessmap_fragment>', 'float roughnessFactor = fRough;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = fMetal;');
+    wxShader(sh, { hAbove: 'vWv.x', porosity: 'fMetal > 0.2 ? 0.05 : 0.35' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'fence2';
   return m;
 }

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { NOISE_GLSL } from '../render/glsl.js';
 import { STREET_REFL } from './streetRefl.js';
+import { wxShader } from './weatherShader.js';
 
 export const facadeUniforms = {
   uFacadeTex: { value: null },     // facade sheets (buildings.js)
@@ -30,6 +31,7 @@ const FACADE_MAIN_V = /* glsl */`
 
 const FACADE_PARS_F = /* glsl */`
 uniform float uNight;
+uniform float uTime;
 uniform float uDebug;
 uniform vec3 uSunDir;
 uniform highp sampler2D uFacadeTex;
@@ -126,6 +128,25 @@ vec3 interior(vec2 cell, vec2 cellSize, vec3 V, vec3 T, vec3 N, float rnd, out f
   float shade = 0.55 + 0.45 * (1.0 - clamp(hit.z / depth, 0.0, 1.0));
   lit = step(0.55, hash11(rnd * 13.1));
   return srgb(col) * shade;
+}
+// a room seen lit at night (uNight, from world/weather.js; nothing of this shows by day): about a third of the
+// windows, most under warm lamps (2700-3000 K), some under cooler LEDs, a few lit only by a television (blue,
+// flickering); net curtains glow evenly in some. Brightest towards the ceiling lamp.
+vec3 nightWin(vec3 room, float rnd, vec2 wc, vec2 cs) {
+  float h = hash11(rnd * 29.3 + 0.17);
+  if (h > 0.34) return vec3(0.0);
+  float k = hash11(rnd * 71.3);
+  vec3 lamp = k < 0.55 ? vec3(1.0, 0.56, 0.25) : k < 0.85 ? vec3(1.0, 0.7, 0.42) : vec3(0.8, 0.88, 1.0);
+  float g = 0.6 + 0.8 * hash11(rnd * 5.1);
+  if (h < 0.035) {
+    float fl = hash11(floor(uTime * 6.0) * 0.37 + rnd * 31.0);
+    lamp = vec3(0.3, 0.45, 1.0) * (0.25 + 0.45 * fl); g = 1.0;
+  }
+  float y = clamp(wc.y / max(cs.y, 0.5), 0.0, 1.0);
+  vec3 c = (room * 2.0 + 0.06) * lamp * g * (0.7 + 0.6 * y);
+  float curtain = step(0.6, hash11(rnd * 3.9));
+  c = mix(c, lamp * g * 0.55 * (0.85 + 0.3 * vnoise(wc * vec2(9.0, 0.7) + rnd)), curtain * 0.8);
+  return c * 0.085;
 }
 // ground floor slot widths: P portal, G garage, D door, W window, I industrial door fixed; the rest share
 float bandF(float v, float a, float b) { float fv = max(fwidth(v), 1e-4); return smoothstep(a - fv, a + fv, v) * (1.0 - smoothstep(b - fv, b + fv, v)); }
@@ -408,11 +429,13 @@ const FACADE_MAP_F = /* glsl */`
         bar = max(bar, 1.0 - step(0.035, abs(wc.y - min(2.2, wh - 0.3))));
         float lit; vec3 room = interior(wc, vec2(ww, wh), V, Tw, Nw, rnd, lit);
         col = mix(room * 0.45, srgb(vec3(.16,.16,.17)), bar); rough = bar > 0.5 ? 0.4 : 0.06; metal = bar > 0.5 ? 0.5 : 0.0;
+        emis = nightWin(room, rnd + 0.31, wc, vec2(ww, wh)) * uNight * (1.0 - bar) * 1.3;      // the hall light
       } else if (code == 17 || code == 25 || (code == 18 && rnd > 2.0)) {
         // shop front: lit glass, mullions, a low panel
         float lit;
         col = interior(wc, vec2(ww, wh), V, Tw, Nw, rnd, lit) * 1.15;
-        emis = col * 0.4; rough = 0.06; metal = 0.0;
+        // lit by day; at night most shops are shut (dark), the rest lit by cold LED panels
+        emis = col * 0.4 * mix(1.0, step(0.55, hash11(rnd * 17.7)) * 0.16, uNight); rough = 0.06; metal = 0.0;
         float mul = 1.0 - step(0.04, abs(fract(wc.x / (ww / max(1.0, floor(ww / 1.6)))) - 0.5) * 2.0 * (ww / max(1.0, floor(ww / 1.6))));
         mul = max(mul, 1.0 - step(0.05, min(wc.y, wh - wc.y)));
         col = mix(col, srgb(vec3(.18,.18,.19)), mul);
@@ -441,7 +464,7 @@ const FACADE_MAP_F = /* glsl */`
             rough = 0.7;
           } else {
             float lit; vec3 room = interior(wc, vec2(ww, wh), V, Tw, Nw, rnd, lit);
-            col = room * 0.55; emis = room * lit * uNight * 1.6; rough = 0.05;
+            col = room * 0.55; emis = nightWin(room, rnd, wc, vec2(ww, wh)) * uNight; rough = 0.05;
           }
         } else if (wc.y > wh * (1.0 - shut)) {
           float slat = 0.5 + 0.5 * sin(fv * 6.2832 / 0.05);
@@ -449,7 +472,7 @@ const FACADE_MAP_F = /* glsl */`
           rough = 0.7;
         } else {
           float lit; vec3 room = interior(wc, vec2(ww, wh), V, Tw, Nw, rnd, lit);
-          col = room * 0.55; emis = room * lit * uNight * 1.6; rough = 0.05; metal = 0.0;
+          col = room * 0.55; emis = nightWin(room, rnd, wc, vec2(ww, wh)) * uNight; rough = 0.05; metal = 0.0;
           float bar = 1.0 - step(0.035, abs(wc.x - ww * 0.5));
           if (code == 8) bar = 1.0 - step(0.03, abs(fract(wc.x / 1.2) - 0.5) * 1.2 - 0.57);
           bar = max(bar, 1.0 - step(0.05, min(wc.x, ww - wc.x)));
@@ -490,7 +513,7 @@ const FACADE_MAP_F = /* glsl */`
       } else if (code == 6 || code == 9) {
         // glazed tribune / full-height glazing: frames every ~1.2 m
         float lit; vec3 room = interior(wc, vec2(ww, wh), V, Tw, Nw, rnd, lit);
-        col = room * 0.5; emis = room * lit * uNight * 1.4; rough = 0.05; metal = 0.1;
+        col = room * 0.5; emis = nightWin(room, rnd, wc, vec2(ww, wh)) * uNight; rough = 0.05; metal = 0.1;
         float nq = max(1.0, floor(ww / 1.1));
         float bar = 1.0 - step(0.035, abs(fract(wc.x / (ww / nq)) - 0.5) * (ww / nq) * 2.0 - (ww / nq) + 0.07);
         bar = max(bar, 1.0 - step(0.05, min(min(wc.x, ww - wc.x), min(wc.y, wh - wc.y))));
@@ -533,7 +556,7 @@ const FACADE_MAP_F = /* glsl */`
         vec3 tc = lum > 0.6 ? srgb(vec3(.12,.14,.2)) : srgb(vec3(.96,.95,.92));
         float letters = step(abs(fv - mid), 0.11) * step(0.35, hash12(floor(vec2(cellX / 0.14, float(signI) * 7.0 + seed * 50.0)))) * step(0.5, cellX - x0) * step(0.5, x1 - cellX);
         col = mix(sc, tc, letters * detailAA * 0.9);
-        emis += col * uNight * 0.8; rough = 0.35; metal = 0.0;
+        emis += col * uNight * 0.07 * step(0.3, hash11(seed * 61.0 + float(signI))); rough = 0.35; metal = 0.0;   // backlit signs
       }
     }
     // flush railing of a French window / loggia, and the painted balcony beyond the 3D range
@@ -581,7 +604,10 @@ export function makeFacadeMaterial() {
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += facadeEmis;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL)
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n if (uDebug > 0.5) gl_FragColor = vec4(uDebug > 1.5 ? vec3(facadeRough, facadeMetal, 0.0) : sqrt(diffuseColor.rgb), 1.0);');
+    // rain darkens the render and the brick, not the glass; lamps light the walls up to about their own height
+    wxShader(sh, { hAbove: 'vFUv.y', porosity: 'facadeRough > 0.3 ? 0.3 : 0.0', occlude: false, lampOffset: '0.8' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'facade15';
   return m;
 }
@@ -724,7 +750,9 @@ export function makeBalconyMaterial(bars) {
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = facadeMetal;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += facadeEmis;')
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL);
+    wxShader(sh, { hAbove: 'vFUv.y', porosity: 'facadeMetal > 0.2 || facadeRough < 0.3 ? 0.05 : 0.3', occlude: false, lampOffset: '0.8' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'balc6' + (bars ? 'b' : 's');
   return m;
 }
@@ -781,7 +809,9 @@ export function makeRoofMaterial() {
       .replace('#include <map_fragment>', ROOF_MAP_F)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roofRough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = roofMetal;');
+    wxShader(sh, { porosity: 'roofMetal > 0.1 ? 0.05 : 0.35', exposed: '1.0' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'roof1';
   return m;
 }

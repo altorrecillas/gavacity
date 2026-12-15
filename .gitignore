@@ -35,3 +35,8 @@ __pycache__/
 /research_notes/
 /tools/review/replay_from_transcript.py
 /tools/review/logs/
+# salidas de las pruebas de noche y lluvia y del tráfico (capturas, registros, planos): se rehacen con sus herramientas
+/tools/review/clima/*/
+/tools/review/clima/*.log
+/tools/review/trafico/capturas/
+/tools/review/trafico/planos/

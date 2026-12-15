@@ -4,6 +4,11 @@ import * as THREE from 'three';
 import { HeightField, footPoly } from './heightfield.js';
 import { NOISE_GLSL } from '../render/glsl.js';
 import { clipUniforms, CLIP_GLSL } from './clip.js';
+import { wxShader } from './weatherShader.js';
+
+// night and rain (weatherShader.js): asphalt and paving darken and shine when wet, standing water collects on
+// them (less on paving and gravel), soil darkens most; lit by the street lamps and car lights. Off by day.
+const TERRAIN_WX = { hAbove: '0.0', porosity: 'sp.r * 0.5 + sp.g * 0.42 + sp.b * 0.3 + sp.a * 0.55', puddles: 'sp.r + sp.g * 0.45 + sp.a * 0.7', exposed: '1.0' };
 
 const TILE = 256;           // metres per tile
 const BASE_CELLS = 64;      // 4 m cells at LOD0
@@ -242,7 +247,9 @@ ${FOOT_TEST}
         .replace('#include <beginnormal_vertex>', TERRAIN_VERT_MAIN)
         .replace('#include <begin_vertex>', 'vec3 transformed = vec3(wxz.x, hC - skirt * (1.5 + tile.w * 0.6), wxz.y);');
       patchFrag(sh, false);
+      wxShader(sh, TERRAIN_WX);
     };
+    mat.userData.wx = true;
     this.material = mat;
     const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     depthMat.onBeforeCompile = (sh) => {
@@ -347,7 +354,9 @@ ${FOOT_TEST}
       sh.vertexShader = 'varying vec2 vTerrainXZ; varying float vTerrainH;\n' + sh.vertexShader
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vTerrainXZ = position.xz; vTerrainH = position.y;');
       patchFrag(sh, true);
+      wxShader(sh, TERRAIN_WX);
     };
+    mat.userData.wx = true;
     mat.customProgramCacheKey = () => 'terrainFeet';
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true; m.castShadow = true; m.name = 'terrainFeet';

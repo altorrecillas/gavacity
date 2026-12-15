@@ -1,6 +1,7 @@
 // Materials for the generic car models (slots named in tools/blender/build_cars.py).
 // Paint is white so per-instance colour (instanceColor) gives each parked car its own colour.
 import * as THREE from 'three';
+import { wxShader } from './weatherShader.js';
 import { STREET_REFL } from './streetRefl.js';
 
 export function makeCarMaterials() {
@@ -44,17 +45,24 @@ export const CAR_PBR = {
 export function makeCarMaterial() {
   const m = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.06, name: 'car' });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute vec4 aPbr;\nvarying vec4 vPbr;\n' + sh.vertexShader.replace('#include <color_vertex>', /* glsl */`#include <color_vertex>
-  vPbr = aPbr;
+    // aPbr.x: paint mask (0 / 1: the instance colour tints the part), or 2 for a street lamp's lens (props.js), whose
+    // instance colour is then the lamp's light, glowing at night (world/weather.js)
+    sh.vertexShader = 'attribute vec4 aPbr;\nvarying vec4 vPbr;\nvarying vec3 vGlow;\n' + sh.vertexShader.replace('#include <color_vertex>', /* glsl */`#include <color_vertex>
+  vPbr = aPbr; vGlow = vec3(0.0);
 #ifdef USE_INSTANCING_COLOR
-  vColor.rgb = color.rgb * mix(vec3(1.0), instanceColor.rgb, aPbr.x);
+  vColor.rgb = color.rgb * mix(vec3(1.0), instanceColor.rgb, aPbr.x > 1.5 ? 0.0 : aPbr.x);
+  if (aPbr.x > 1.5) vGlow = instanceColor.rgb;
 #endif`);
-    sh.fragmentShader = 'varying vec4 vPbr;\n' + sh.fragmentShader
+    sh.fragmentShader = 'varying vec4 vPbr;\nvarying vec3 vGlow;\n' + sh.fragmentShader
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.y;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.z;')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\n  material.clearcoat *= vPbr.w;\n#endif')
-      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL);
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' + STREET_REFL)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  if (uWxOn > 0.5) totalEmissiveRadiance += vGlow * uWxLamps * 6.0;');
+    // rain: matt parts (concrete, wood, tyres) soak; paint, glass and metal only shine (weatherShader.js)
+    wxShader(sh, { porosity: 'vPbr.y > 0.7 && vPbr.z < 0.2 ? 0.3 : 0.0', occlude: false });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'carpbr2';
   return m;
 }

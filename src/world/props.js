@@ -126,7 +126,8 @@ export class Props {
       col.setHex(P[0]);
       for (let i = 0; i < n; i++) {
         cc[i * 3] = col.r; cc[i * 3 + 1] = col.g; cc[i * 3 + 2] = col.b;
-        a[i * 4] = P[1]; a[i * 4 + 1] = P[2]; a[i * 4 + 2] = P[3]; a[i * 4 + 3] = P[4];
+        // (2: a street lamp's lens, lit at night in the instance colour world/weather.js gives it; carMaterials.js)
+        a[i * 4] = pbr === 'lens' ? 2 : P[1]; a[i * 4 + 1] = P[2]; a[i * 4 + 2] = P[3]; a[i * 4 + 3] = P[4];
       }
       g.setAttribute('color', new THREE.BufferAttribute(cc, 3));
       g.setAttribute('aPbr', new THREE.BufferAttribute(a, 4));

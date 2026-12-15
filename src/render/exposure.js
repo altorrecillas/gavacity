@@ -17,6 +17,9 @@ export class AutoExposure {
     // 0.21: with the camera curve (grade.js, which this meter sees through: ungrade below) the median ground / building
     // luminance lands on Street View's (137 vs 137, 261 poses, 2026-12-08); 0.2 left it at 134
     this.target = opts.target ?? 0.21;
+    // multiplies the target (added 2026-12-14 for world/weather.js): a night photo is exposed darker than a day one
+    // (the street lit by lamps, not as bright as by day), an overcast one a little. 1 = the calibrated day target
+    this.targetMul = 1;
     this.every = opts.every ?? 4;
     this.scale = 1.0;                 // multiplies the base exposure of the sky model
     this.min = 0.3; this.max = 3.0;
@@ -133,6 +136,6 @@ export class AutoExposure {
     this.measured = m;
     // the displayed luminance answers the exposure less than linearly (tone curve): partial steps, faster early on
     const k = this.frame < 200 ? 0.8 : Math.min(1, 0.25 * dt * this.every * 10);
-    this.scale = Math.min(this.max, Math.max(this.min, this.scale * Math.pow(this.target / Math.max(m, 1e-3), k)));
+    this.scale = Math.min(this.max, Math.max(this.min, this.scale * Math.pow(this.target * this.targetMul / Math.max(m, 1e-3), k)));
   }
 }

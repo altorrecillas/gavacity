@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { SPECIES, REF, buildTree, makeLeafTextures, makeBarkTexture } from './treeGen.js';
 import { Q } from '../core/quality.js';
+import { wxShader } from './weatherShader.js';
 
 export const treeUniforms = {
   uTime: { value: 0 },
@@ -83,7 +84,10 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
   float tr = pow(max(dot(normalize(-vViewPosition), sunV), 0.0), 5.0);
   totalEmissiveRadiance += diffuseColor.rgb * uSunCol * (tr * 0.22 + uLeafTr * max(uSunDir.y, 0.0));
 }`);
+    // wet leaves darken a little and shine; lit from below by the street lamps (weatherShader.js; off by day)
+    wxShader(sh, { porosity: '0.12', exposed: '1.0', vertical: '0.4', gain: '0.45', lampOffset: '0.5' });
   };
+  m.userData.wx = true;
   m.customProgramCacheKey = () => 'leaf3';
   return m;
 }

@@ -18,6 +18,8 @@
 //   statics.sweep(ax, az, bx, bz, yLo, yHi)       first hit along a segment, 0..1 (1 = clear)
 //   statics.roofAt(x, z, y)                       top of the building under / around the point
 //   contacts(statics, x, z, fx, fz, hl, hw, yLo, yHi)   an oriented box (a vehicle) against the map
+//   statics.setParkedSolid(list, solid)           parked cars (indices into cars.bin) that stop nothing while hidden
+//       (world/cars.js setHidden: a game with traffic hides the ones in a lane, roadGraph.parkedInLanes)
 // world/ground.js gives the height and kind of the ground (road, sidewalk, platform, open ground).
 
 const CELL = 8, PCELL = 16;
@@ -105,7 +107,8 @@ export function extractStatics({ bpack, wpack, cpack, ppack, tpack, vpack, spack
       else box.push(x, z, Math.cos(D[o + 2]), Math.sin(D[o + 2]), bx[0] / 2, bx[1] / 2, bx[3], y, y + bx[2]);
     }
   }
-  // ---- parked cars
+  // ---- parked cars (the last boxes, in pack order: setParkedSolid)
+  const parkedFirst = box.length / BOXN;
   {
     const D = cpack.arrays.cars, st = cpack.meta.stride;
     for (let o = 0; o < D.length; o += st) {
@@ -114,6 +117,7 @@ export function extractStatics({ bpack, wpack, cpack, ppack, tpack, vpack, spack
     }
   }
   const statics = new Statics(new Float32Array(seg), new Float32Array(cir), new Float32Array(box));
+  statics.parkedFirst = parkedFirst; statics.parkedN = statics.nBox - parkedFirst;
   statics._pieces(pieces, new Float32Array(polyV));
   // the road network and the sidewalks, copied: the engine frees its packs once the street geometry is built
   if (vpack && vpack.arrays) statics.roads = { pts: vpack.arrays.pts.slice(), roads: vpack.arrays.roads.slice(), names: vpack.meta.names, classes: vpack.meta.roadClasses };
@@ -182,6 +186,19 @@ export class Statics {
     this.pstart = cnt; this.pitems = items;
   }
 
+  // parked cars (indices into the cars pack) that stop nothing (solid = false) or again stop what they did: their
+  // boxes keep their place, with the top under the bottom (no height range overlaps them)
+  setParkedSolid(list, solid) {
+    if (!list || this.parkedFirst === undefined) return;
+    const B = this.box, N = this.BOXN;
+    if (!this._parkedTop) this._parkedTop = new Float32Array(this.parkedN).fill(NaN);
+    for (const i of list) {
+      if (!(i >= 0 && i < this.parkedN)) continue;
+      const o = (this.parkedFirst + i) * N + 8;
+      if (!solid && this._parkedTop[i] !== this._parkedTop[i]) { this._parkedTop[i] = B[o]; B[o] = -1e9; }
+      else if (solid && this._parkedTop[i] === this._parkedTop[i]) { B[o] = this._parkedTop[i]; this._parkedTop[i] = NaN; }
+    }
+  }
   // what lies in the square of side 2r around (x, z): indices in this.out.seg / cir / box (reused between calls)
   query(x, z, r) {
     const out = this.out; out.seg.length = 0; out.cir.length = 0; out.box.length = 0;

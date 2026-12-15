@@ -14,12 +14,16 @@ import { Props } from './world/props.js';
 import { Landmarks, excludeWalls } from './world/landmarks.js';
 import { extractStatics } from './world/collision.js';
 import { openCrossings } from './world/crossings.js';
+import { buildRoadGraph } from './world/roadGraph.js';
+import { Traffic, loadTrafficModels } from './world/traffic.js';
+import { propUniforms } from './world/props.js';
 import { FlyCam } from './debug/flycam.js';
 import { TouchPad } from './debug/touchpad.js';
 import { facadeUniforms } from './world/buildingMaterials.js';
 import { SSAO, withSSAO } from './render/ssao.js';
 import { releaseOnLoss } from './render/contextLoss.js';
 import { GroundDetail } from './world/groundDetail.js';
+import { Weather } from './world/weather.js';
 import { Grass } from './world/grass.js';
 import { Q, setTier, detectTier, ResolutionGovernor, pixelRatioCap } from './core/quality.js';
 
@@ -102,6 +106,9 @@ async function boot() {
   await buildings.init();
   scene.add(buildings.group);
   console.info('landmarks: surveyed wall segments replaced', excludeWalls(wpack));
+  // traffic (?trafico=1, or ?trafico=N cars; world/traffic.js): the road network is read from the vectors pack
+  // before the streets take it
+  const roadGraph = params.has('trafico') && params.get('trafico') !== '0' ? buildRoadGraph(vpack, ppack, { heightAt: (x, z) => terrain.heightAt(x, z), parked: cpack, statics }) : null;
   const streets = new Streets(terrain.near, spack, vpack, wpack, mpack, opack);
   await streets.init();
   scene.add(streets.group);
@@ -117,18 +124,33 @@ async function boot() {
   const props = new Props(ppack, terrain);
   await props.load('assets/models/props.glb');
   scene.add(props.group);
+  // the cars obey the traffic lights the props show: the same clock as their lenses
+  const traffic = roadGraph ? new Traffic(roadGraph, { scene, models: await loadTrafficModels('assets/models/cars.glb'), count: +params.get('trafico') > 1 ? +params.get('trafico') : undefined, signalTime: () => propUniforms.uTime.value }) : null;
+  if (traffic) traffic.camera = camera;
   // hand-modelled places (world/landmarks/): built near the camera
   const landmarks = new Landmarks(terrain);
   scene.add(landmarks.group);
+  // night and rain (world/weather.js): ?hora=noche|anochecer, ?lluvia=0..1, ?mojado=0..1 (wet ground, no rain),
+  // ?rayos=1 (lightning). By day and dry nothing of it runs.
+  const weather = new Weather(renderer, scene, { atmo, terrain, props, autoExp });
+  weather.iblGain = 2.9;                  // the glossy env gain above (lights_fragment_maps): undone on wet ground
+  const hora = params.get('hora');
+  const wx = { night: hora === 'noche' ? 1 : hora === 'anochecer' ? 0.62 : 0, instant: true };
+  if (params.has('lluvia')) wx.rain = params.get('lluvia') === '' ? 1 : +params.get('lluvia');
+  if (params.has('mojado')) wx.wet = +params.get('mojado') || 0;
+  if (params.has('rayos')) wx.lightning = params.get('rayos') !== '0';
+  weather.set(wx);
 
   // ambient occlusion on the sky fill (render/ssao.js): every solid, opaque lit material reads it
   const noAO = new Set([buildings.barsMat, streets.fenceMat, water.material, atmo.sky.material]);
   const aoMats = new Set([buildings.facadeMat, buildings.roofMat, buildings.balcMat, streets.mat, streets.markMat, streets.wallMat, terrain.material]);
-  for (const g of [cars.group, props.group]) g.traverse((o) => {
+  for (const g of [cars.group, props.group, ...(traffic ? [traffic.group] : [])]) g.traverse((o) => {
     const m = o.material;
     if (o.isMesh && m && !Array.isArray(m) && m.isMeshStandardMaterial && !(m.alphaTest > 0) && !m.transparent) aoMats.add(m);
   });
   for (const m of aoMats) if (!noAO.has(m)) withSSAO(m);
+  weather.patch(water.material, { wet: false });
+  weather.patchScene(scene);              // the lit materials the map's factories do not hook (bark, glass, grass...)
   const ssao = new SSAO(renderer, scene, camera, {
     enabled: params.has('ao') ? params.get('ao') !== '0' : Q.ssao,
     radius: params.has('aor') ? +params.get('aor') : undefined,
@@ -175,7 +197,8 @@ async function boot() {
   const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
   const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: pixelRatioCap(), min: Q.prMin });
   if (governor) addEventListener('resize', () => governor.setCap(pixelRatioCap()));
-  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor, statics };
+  window.__game = { scene, camera, renderer, terrain, buildings, streets, trees, cars, props, landmarks, atmo, autoExp, fly, ssao, groundDetail, grass, quality: Q, governor, statics, weather };
+  window.__game.traffic = traffic; window.__game.roadGraph = roadGraph;
   // a lost WebGL context (GPU reset, driver update, a phone reclaiming memory): three.js restores its own objects
   // when it comes back; geometry whose CPU arrays were dropped is rebuilt (sky, exposure, ortho atlas, SSAO: their
   // own listeners). On the loss the scene's GL bookkeeping is released, or disposing anything that lived through it
@@ -205,7 +228,10 @@ async function boot() {
     streets.update(camera);
     cars.update(camera);
     props.update(camera);
+    if (traffic) { traffic.lights = weather.night; traffic.update(dt, camera.position); }
     landmarks.update(camera);
+    if ((frames & 63) === 0) weather.patchScene(landmarks.group);       // landmarks are built as the camera nears
+    weather.update(dt, camera);
     treeUniforms.uTime.value = t;
     treeUniforms.uSunDir.value.copy(atmo.sunDir);
     treeUniforms.uSunCol.value.copy(atmo.sun.color).multiplyScalar(atmo.sun.intensity);
@@ -225,7 +251,7 @@ async function boot() {
     frames++; acc += dt;
     if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }
     const p = camera.position;
-    $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
+    $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}${traffic ? `  tráfico ${traffic.count} ${traffic.stats.ms.toFixed(2)}+${traffic.stats.msDraw.toFixed(2)}ms` : ''}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
     if (!hidden && (buildings.done || params.has('fast'))) { setLoad(1, 'Gavà está lista', 'Listo'); if (window.__loadingDone) window.__loadingDone(); else $('loading').classList.add('hidden'); hidden = true; }
     window.__ready = buildings.done && streets.done;
     requestAnimationFrame(frame);

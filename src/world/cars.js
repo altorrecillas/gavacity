@@ -1,6 +1,8 @@
 // Parked cars at the positions the ICGC LiDAR (2022) measured, drawn as instanced generic models
 // (assets/models/cars.glb, built by tools/blender/build_cars.py). The material slots of each
 // type/LOD are merged into one geometry with per-vertex colour + PBR values: one draw call each.
+// cars.setHidden(list) leaves some out (a game with traffic hides the parked cars that stand in a lane,
+// roadGraph.parkedInLanes: cars the survey caught moving); setHidden(null) shows them all again (the default).
 import * as THREE from 'three';
 import { Q } from '../core/quality.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -70,6 +72,14 @@ export class Cars {
     this._frustum = new THREE.Frustum(); this._pm = new THREE.Matrix4(); this._box = new THREE.Box3();
     this._last = new THREE.Vector3(1e9, 0, 0); this._lastQ = new THREE.Quaternion();
     this.visible = 0;
+    this.hidden = null;           // Uint8Array per car (1: not drawn), or null
+  }
+
+  // parked cars (indices into the pack) not to draw; null or an empty list: all of them
+  setHidden(list) {
+    if (!list || !list.length) this.hidden = null;
+    else { this.hidden = new Uint8Array(this.N); for (const i of list) if (i >= 0 && i < this.N) this.hidden[i] = 1; }
+    this._last.set(1e9, 0, 0);
   }
 
   async load(url) {
@@ -146,7 +156,9 @@ export class Cars {
         if (!this._frustum.intersectsBox(this._box)) continue;
       }
       const f = this.first[id];
+      const hid = this.hidden;
       for (let k = f; k < f + n; k++) {
+        if (hid !== null && hid[k]) continue;
         const o = k * st;
         const dx = D[o] - cp.x, dz = D[o + 1] - cp.z, dy = this.y[k] - cp.y;
         const d2 = dx * dx + dz * dz + dy * dy;
