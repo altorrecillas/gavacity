@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Árboles: galería de especies</title>
+<!-- Every tree species of the map in a row, big and small, with the game's own materials (src/world/trees.js), on a
+     plain ground with a sun and a sky; and, with ?tex=1, the leaf and bark textures. For the review harness:
+       node ../shot/shot.mjs "http://127.0.0.1:8151/tools/review/arboles/galeria.html?cam=0,6,-30,0,5,0" out.png
+     cam=x,y,z,tx,ty,tz (camera and target), sun=elevation,azimuth (deg), lod=0|1|2 (force a level of detail by moving
+     the trees' idea of the camera), row=big|small|all -->
+<style>html, body { margin: 0; background: #888; } canvas { display: block; } #tex { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; background: #6a7a8a; } #tex canvas { width: 256px; height: auto; background: #445; }</style>
+<script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/jsm/" } }</script>
+</head>
+<body>
+<div id="tex"></div>
+<script type="module">
+import * as THREE from 'three';
+import { Trees, treeUniforms } from '/src/world/trees.js';
+import { SPECIES, makeLeafTextures, makeBarkTextures } from '/src/world/treeGen.js';
+
+const P = new URLSearchParams(location.search);
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = +(P.get('exp') || 1.0);
+
+// the headless harness loses the WebGL context once in the first second and gets it back: build after that
+await new Promise((r) => setTimeout(r, +(P.get('wait') || 1800)));
+if (P.get('tex')) {
+  // the textures, as they are painted
+  const box = document.getElementById('tex');
+  for (const t of makeLeafTextures(renderer)) box.appendChild(t.image);
+  for (const b of makeBarkTextures(renderer)) { box.appendChild(b.map.image); box.appendChild(b.normalMap.image); }
+  window.__ready = true;
+} else {
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9ab8d8);
+  const sky = new THREE.HemisphereLight(0xb8d0ec, 0x8a7a62, 1.1);
+  scene.add(sky);
+  const [el, az] = (P.get('sun') || '45,135').split(',').map((v) => +v * Math.PI / 180);
+  const sunDir = new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+  const sun = new THREE.DirectionalLight(0xfff2dc, 3.2);
+  sun.position.copy(sunDir).multiplyScalar(80); sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 40, bottom: -40, near: 1, far: 250 });
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+  scene.add(sun, sun.target);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 200), new THREE.MeshStandardMaterial({ color: 0xa89a84, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  // env light for the standard materials: the sky colours as a gradient
+  const pm = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 8), new THREE.ShaderMaterial({ side: THREE.BackSide,
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying vec3 vP; void main(){ float y = normalize(vP).y; gl_FragColor = vec4(mix(vec3(0.42, 0.38, 0.32), mix(vec3(0.75, 0.82, 0.9), vec3(0.45, 0.6, 0.85), max(y, 0.0)), smoothstep(-0.1, 0.05, y)), 1.0); }' })));
+  scene.environment = pm.fromScene(envScene).texture;
+  scene.environmentIntensity = +(P.get('env') || 0.6);
+
+  // trees: one row of every species at a typical size of its own, one row small (young street trees)
+  const typical = [[12, 5], [13, 4], [12, 4.5], [9, 3.5], [8, 3.5], [11, 1.5], [5, 2.6], [1.6, 1.4], [15, 2.6]];
+  const rows = P.get('row') || 'all';
+  const recs = [];
+  const one = P.get('one');           // one species, framed: big tree in the middle, a young one beside it
+  if (one !== null) {
+    const sp = +one, [h, r] = typical[sp];
+    recs.push([0, 0, r, h, sp, 0.37], [r * 1.3 + 2.5, -1, r * 0.35, Math.max(1.4, h * 0.4), sp, 0.71]);
+    const D = Math.max(h * 1.05, r * 2.6) / (2 * Math.tan(25 * Math.PI / 180)) * 1.08;
+    P.set('cam', `${-D * 0.25},${h * 0.32 + 1},${-D},${r * 0.3},${h * 0.5},0`);
+  }
+  if (one === null) SPECIES.forEach((_, sp) => {
+    const x = (sp - 4) * 14;
+    if (rows !== 'small') recs.push([x, 0, typical[sp][1], typical[sp][0], sp, 0.37 + sp * 0.11]);
+    if (rows !== 'big') recs.push([x, 16, typical[sp][1] * 0.35, Math.max(1.4, typical[sp][0] * 0.4), sp, 0.71 + sp * 0.13]);
+  });
+  const data = new Float32Array(recs.flat());
+  const pack = { meta: { stride: 6, chunk: { x0: -200, z0: -200, size: 400, nx: 1, nz: 1 } }, arrays: { trees: data, chunkFirst: new Uint32Array([0]), chunkCount: new Uint32Array([recs.length]) } };
+  const trees = new Trees(pack, { heightAt: () => 0 });
+  trees.build(renderer);
+  scene.add(trees.group);
+
+  const cam = (P.get('cam') || '0,6,-34,0,5,8').split(',').map(Number);
+  const camera = new THREE.PerspectiveCamera(+(P.get('fov') || 50), W / H, 0.1, 3000);
+  camera.position.set(cam[0], cam[1], cam[2]); camera.lookAt(cam[3], cam[4], cam[5]);
+  // a level of detail can be forced by telling the trees the camera is that far
+  const lod = P.get('lod');
+  const probe = camera.clone();
+  if (lod === '1') probe.position.set(cam[0], cam[1], cam[2] - 200);
+  if (lod === '2') probe.position.set(cam[0], cam[1], cam[2] - 600);
+  probe.updateMatrixWorld();
+  trees.update(lod ? probe : camera, true);
+  treeUniforms.uSunDir.value.copy(sunDir);
+  treeUniforms.uSunCol.value.set(0xfff2dc).multiplyScalar(3.2);
+  // (the headless harness loses and restores the WebGL context once at start: keep drawing, ready after 3 s)
+  const t0 = performance.now();
+  renderer.setAnimationLoop(() => {
+    renderer.render(scene, camera);
+    const info = renderer.info.render;
+    document.title = `calls ${info.calls} tris ${info.triangles}`;
+    if (performance.now() - t0 > 3000) window.__ready = true;
+  });
+}
+</script>
+</body>
+</html>

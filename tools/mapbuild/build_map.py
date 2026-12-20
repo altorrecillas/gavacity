@@ -2106,12 +2106,14 @@ def step_trees():
     if LID is not None:
         log('trees: lidar canopy height model')
         bimg = Image.new('L', (LID.W, LID.H), 0); bd = ImageDraw.Draw(bimg)
+        # footprints widened 1.5 m: balconies, eaves and awnings stick out that far over the sidewalk and, rough and
+        # often with plants, read as a crown as tall as the block (a 17.7 m "tree" on the balcony line of the
+        # avinguda de l'Eramprunyà, where the street trees are 4 m)
         for poly, roof, style, height, ni in recs:
-            bd.polygon([((x - LID.X0) / LID.res, (z - LID.Z0) / LID.res) for x, z in poly.buffer(0.5).exterior.coords], fill=255)
+            bd.polygon([((x - LID.X0) / LID.res, (z - LID.Z0) / LID.res) for x, z in poly.buffer(1.5, join_style=2).exterior.coords], fill=255)
         bmask = np.asarray(bimg) > 0
         del bimg
         tl = lidar_mod.detect_trees(LID, lambda j0, i0, h, w: bmask[j0:j0 + h, i0:i0 + w], ort, log=log)
-        del bmask
         log('lidar trees', len(tl))
         det = tl[:, :3].copy()
         meas_h = tl[:, 3].copy(); meas_g = tl[:, 4].copy()
@@ -2158,6 +2160,11 @@ def step_trees():
             if t_of[i] < 0 and not c_used[j]:
                 t_of[i] = j; c_used[j] = True
         nd, nh, ng, nsv = [], [], [], []
+        from scipy import ndimage
+        n_fb = [0, 0]
+        # spacing between surveyed trunks: in a park or an avenue of old plane trees the crowns touch, and the detection
+        # finds one crown for several trunks; the others take their radius from their height and that spacing
+        nn_d = cKDTree(tp).query(tp, k=2)[0][:, 1] if len(tp) > 1 else np.full(len(tp), 10.0)
         for i, (x, z) in enumerate(tp):
             j = t_of[i]
             if j >= 0:
@@ -2165,21 +2172,35 @@ def step_trees():
             else:
                 # young or small tree under the crown detection threshold: height from the canopy model
                 ii, jj = int((x - LID.X0) / LID.res), int((z - LID.Z0) / LID.res)
+                # (not over a building: next to a facade the highest point within a metre is a balcony, an awning or
+                # the roof, and the tree came out as tall as the block, stretched into a bare pole. The footprints
+                # are widened 1 m more here, on top of the 1.5 m of the detection mask)
                 hh = 0.0
-                if 2 <= ii < LID.W - 2 and 2 <= jj < LID.H - 2:
+                if 4 <= ii < LID.W - 4 and 4 <= jj < LID.H - 4:
                     w_ = (LID.dsm[jj - 2:jj + 3, ii - 2:ii + 3] - LID.dtm[jj - 2:jj + 3, ii - 2:ii + 3])
+                    bm_ = ndimage.binary_dilation(bmask[jj - 4:jj + 5, ii - 4:ii + 5], iterations=2)[2:7, 2:7]
+                    w_ = np.where(bm_, np.nan, w_)
                     hh = float(np.nanmax(w_)) if np.isfinite(w_).any() else 0.0
+                    n_fb[0] += 1; n_fb[1] += int(bm_.any())
                 hh = hh if 2.5 <= hh <= 25 else 4.0
-                nd.append((x, z, float(np.clip(hh * 0.28, 1.0, 2.6)))); nh.append(hh); ng.append(0.0)
+                # crown radius ~0.28 x height, up to 2.6 m; past that, as far as 0.8 x the gap to the next trunk allows
+                # (crowns in a row overlap a little), up to 4.5 m. (Until 2026-12-20 always capped at 2.6 m: a 15 m
+                # plane tree in a park came out as a pole with a small crown on top)
+                r_ = float(np.clip(hh * 0.28, 1.0, 2.6))
+                r_ = max(r_, min(hh * 0.28, 0.8 * float(nn_d[i]), 4.5))
+                nd.append((x, z, r_)); nh.append(hh); ng.append(0.0)
             nsv.append(True)
         # crowns inside the surveyed area that match no trunk: keep them off the street (gardens, parks)
         on_street = contains_xy(street, det[:, 0], det[:, 1])
         keepc = ~c_used & ~(incov & on_street)
-        log('ct1m trees', len(tp), 'matched crowns', int(c_used.sum()), 'crowns dropped on surveyed streets', int((~c_used & incov & on_street).sum()))
+        log('ct1m trees', len(tp), 'matched crowns', int(c_used.sum()), 'crowns dropped on surveyed streets', int((~c_used & incov & on_street).sum()),
+            'height from the canopy model', n_fb[0], 'next to a building', n_fb[1])
         det = np.concatenate([np.array(nd, np.float32).reshape(-1, 3), det[keepc]])
         meas_h = np.concatenate([np.array(nh, np.float32), meas_h[keepc]])
         meas_g = np.concatenate([np.array(ng, np.float32), meas_g[keepc]])
         surveyed = np.concatenate([np.ones(len(nd), bool), np.zeros(int(keepc.sum()), bool)])
+    if meas_h is not None:
+        del bmask
     # move crowns that sit on the carriageway to the nearest sidewalk edge (street trees)
     asphalt = G['asphalt']
     on_road = contains_xy(asphalt, det[:, 0], det[:, 1])

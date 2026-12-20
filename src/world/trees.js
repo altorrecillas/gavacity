@@ -1,6 +1,13 @@
-// Trees: 40k crowns detected in the ICGC orthophoto + OSM trees, drawn as instanced procedural species with 3 LODs.
+// Trees: crowns measured by the ICGC LiDAR, trunks surveyed by the AMB and OSM trees, drawn as instanced procedural
+// species (treeGen.js) with 3 LODs.
+//
+// Fitting a model to a measured tree (height h, crown radius r): the model is scaled evenly so that its crown has the
+// measured radius, and only its trunk, below the crown base y0, is lengthened or shortened to reach the measured
+// height (aShape = (trunk factor k, y0), applied in the vertex shaders and in the shadow pass). Until 2026-12-20 the
+// whole model was stretched instead, and a 4 m street tree measured 17 m tall came out as a bare pole with a squashed
+// ball on top.
 import * as THREE from 'three';
-import { SPECIES, REF, buildTree, makeLeafTextures, makeBarkTexture } from './treeGen.js';
+import { SPECIES, buildTree, makeLeafTextures, makeBarkTextures } from './treeGen.js';
 import { Q } from '../core/quality.js';
 import { wxShader } from './weatherShader.js';
 
@@ -14,7 +21,38 @@ export const treeUniforms = {
   uLeafShMin: { value: 0.25 }, // sunlight still reaching leaves in the crown's own shadow (gaps between twigs)
   uLeafSky: { value: 1.1 },      // sky fill on leaves (cards are lit from both faces, the sky reaches deep into a crown)
   uLeafTr: { value: 0.3 },      // diffuse transmission: sunlight scattered through the leaves, seen from any side
+  uThin: { value: 0.14 },       // share of leaf cards each tree leaves out (a different few per tree: no two crowns alike)
+  uBarkSky: { value: 1.25 },    // sky and bounce light on bark (a trunk in the shade is still grey-brown, not black)
 };
+
+// trunk stretch (see the header): below the crown base the model is scaled by k, above it moved up
+const STRETCH_GLSL = /* glsl */`
+attribute vec2 aShape;
+float stretchY(float y) { return y < aShape.y ? y * aShape.x : y + aShape.y * (aShape.x - 1.0); }
+`;
+// shadow pass of trunks and crowns: the same stretch (the leaf alpha test is added by three from the leaf material)
+function depthMaterial() {
+  const m = new THREE.MeshDepthMaterial();
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = STRETCH_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed.y = stretchY(transformed.y);');
+  };
+  m.customProgramCacheKey = () => 'treeDepth';
+  return m;
+}
+
+function barkMaterial(t) {
+  const m = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), vertexColors: true, roughness: 0.93 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uBarkSky = treeUniforms.uBarkSky;
+    sh.vertexShader = STRETCH_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed.y = stretchY(transformed.y);');
+    sh.fragmentShader = 'uniform float uBarkSky;\n' + sh.fragmentShader
+      .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  iblIrradiance *= uBarkSky;');
+    wxShader(sh, { porosity: '0.3', exposed: '0.6', vertical: '1.0', gain: '0.5', lampOffset: '0.5' });
+  };
+  m.userData.wx = true;
+  m.customProgramCacheKey = () => 'bark2';
+  return m;
+}
 
 const LOD_D = [100, 380, 1600];
 const SHRUB_MAX = 450;   // bushes vanish early: tiny at distance and very numerous
@@ -26,22 +64,27 @@ function leafMaterial(tex) {
   });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, treeUniforms);
-    sh.vertexShader = 'uniform float uTime;\nattribute vec3 aCen;\nattribute vec3 aCard;\n' + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
+    sh.vertexShader = 'uniform float uTime;\nuniform float uThin;\nattribute vec3 aCen;\nattribute vec3 aCard;\nattribute float aRnd;\nvarying float vThin;\n' + STRETCH_GLSL + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
 vec4 bbWorld = vec4(transformed, 1.0);
 #ifdef USE_INSTANCING
   bbWorld = instanceMatrix * bbWorld;
 #endif
 bbWorld = modelMatrix * bbWorld;
+vThin = 0.0;
 if (aCard.x > 0.0) {
   // leaf card facing the camera: no edge-on streaks, full leaf density from every side
-  vec4 cw = vec4(aCen + (transformed - position), 1.0);
-  float isc = 1.0;
+  vec3 cen = aCen; cen.y = stretchY(cen.y);
+  vec4 cw = vec4(cen + swayOff, 1.0);
+  float isc = 1.0, ih = 0.0;
 #ifdef USE_INSTANCING
   cw = instanceMatrix * cw;
   isc = 0.5 * (length(instanceMatrix[0].xyz) + length(instanceMatrix[1].xyz));
+  ih = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
 #endif
-  vec2 q = (uv * 2.0 - 1.0) * aCard.xy * isc;
-  float ca = cos(aCard.z), sa = sin(aCard.z);
+  // each tree leaves out its own few cards (gaps in different places) and turns the leaf texture its own way
+  vThin = step(fract(aRnd + ih), uThin);
+  vec2 q = (uv * 2.0 - 1.0) * aCard.xy * isc * (1.0 - vThin);
+  float ca = cos(aCard.z + ih * 6.2832), sa = sin(aCard.z + ih * 6.2832);
   q = vec2(ca * q.x - sa * q.y, sa * q.x + ca * q.y);
   vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   bbWorld = modelMatrix * cw + vec4(camR * q.x + camU * q.y, 0.0);
@@ -58,16 +101,20 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
 #endif
   float sway = sin(uTime * 1.1 + ip.x * 0.05 + ip.y * 0.07) * 0.5 + sin(uTime * 2.3 + ip.x * 0.11) * 0.25;
   float hgt = max(position.y - 1.0, 0.0);
+  vec3 sw0 = transformed;
   transformed.x += sway * 0.010 * hgt;
   transformed.z += sway * 0.008 * hgt;
-  transformed += objectNormal * sin(uTime * 3.7 + dot(position, vec3(3.1, 2.3, 1.7))) * 0.025;`);
-    sh.fragmentShader = 'uniform vec3 uSunDir;\nuniform vec3 uSunCol;\nuniform float uMask;\nuniform vec3 uLeafTint;\nuniform float uLeafShMin, uLeafSky, uLeafTr;\n' + sh.fragmentShader
+  transformed += objectNormal * sin(uTime * 3.7 + dot(position, vec3(3.1, 2.3, 1.7))) * 0.025;
+  vec3 swayOff = transformed - sw0;
+  transformed.y = stretchY(transformed.y);`);
+    sh.fragmentShader = 'uniform vec3 uSunDir;\nuniform vec3 uSunCol;\nuniform float uMask;\nuniform vec3 uLeafTint;\nuniform float uLeafShMin, uLeafSky, uLeafTr;\nvarying float vThin;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= uLeafTint;')
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
         .replace('vDirectionalShadowCoord[ i ] ) : 1.0;', 'vDirectionalShadowCoord[ i ] ) * ( 1.0 - uLeafShMin ) + uLeafShMin : 1.0;'))
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (uMask > 0.5) gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);')
       .replace('#include <normal_fragment_begin>', 'float faceDirection = gl_FrontFacing ? 1.0 : -1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
-      .replace('#include <alphatest_fragment>', /* glsl */`{
+      .replace('#include <alphatest_fragment>', /* glsl */`if (vThin > 0.5) discard;
+{
   // keep canopy density in the distance: compensate alpha lost by mip averaging
   vec2 tsz = vec2(textureSize(map, 0));
   vec2 dx = dFdx(vMapUv * tsz), dy = dFdy(vMapUv * tsz);
@@ -88,7 +135,7 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
     wxShader(sh, { porosity: '0.12', exposed: '1.0', vertical: '0.4', gain: '0.45', lampOffset: '0.5' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'leaf3';
+  m.customProgramCacheKey = () => 'leaf4';
   return m;
 }
 
@@ -103,7 +150,10 @@ export class Trees {
     this.N = N;
     this.mat = new Float32Array(N * 16);
     this.col = new Float32Array(N * 3);
+    this.shape = new Float32Array(N * 2);
     this.y = new Float32Array(N);
+    // the models, grown once (no GL needed): their proportions decide how each tree is fitted
+    this.geo = SPECIES.map((_, sp) => [0, 1, 2].map((lod) => buildTree(sp, lod, 1)));
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     this.perSpecies = new Array(SPECIES.length).fill(0);
     for (let i = 0; i < N; i++) {
@@ -112,12 +162,22 @@ export class Trees {
       this.perSpecies[sp]++;
       const y = terrain.heightAt(x, z);
       this.y[i] = y;
-      const [rh, rr] = REF[sp];
-      // heights and crown radii are measured (ICGC LiDAR): follow them closely
-      const sy = THREE.MathUtils.clamp(h / rh, 0.3, 2.4);
-      const sxz = THREE.MathUtils.clamp(r / rr, 0.3, 2.0);
+      const dm = this.geo[sp][0].dims;
+      // heights and crown radii are measured (ICGC LiDAR): the crown takes the measured radius, the trunk makes up
+      // the height. Models whose crown starts at the ground (cypress, shrubs) are scaled in height as before.
+      let k = 1, y0 = 0, sx, sy;
+      if (dm.y0 > 0.5) {
+        sx = sy = THREE.MathUtils.clamp(r / dm.rc, 0.22, 2.6);
+        const hh = h > 0 ? h : dm.h * sx;
+        k = THREE.MathUtils.clamp((hh / sx - (dm.h - dm.y0)) / dm.y0, 0.35, 3.5);
+        y0 = dm.y0;
+      } else {
+        sx = THREE.MathUtils.clamp(r / dm.rc, 0.3, 2.0);
+        sy = THREE.MathUtils.clamp((h > 0 ? h : dm.h) / dm.h, 0.3, 2.4);
+      }
+      this.shape[i * 2] = k; this.shape[i * 2 + 1] = y0;
       q.setFromAxisAngle(up, seed * Math.PI * 2);
-      m4.compose(p.set(x, y, z), q, s.set(sxz, sy, sxz));
+      m4.compose(p.set(x, y, z), q, s.set(sx, sy, sx));
       m4.toArray(this.mat, i * 16);
       const v = 0.85 + 0.3 * ((seed * 7.31) % 1);
       const hue = ((seed * 13.7) % 1) - 0.5;
@@ -130,25 +190,30 @@ export class Trees {
 
   build(renderer) {
     const leafTex = makeLeafTextures(renderer);
-    const bark = makeBarkTexture(renderer);
-    const barkMat = new THREE.MeshStandardMaterial({ map: bark, vertexColors: true, roughness: 0.95, color: new THREE.Color(1.2, 1.2, 1.2) });
+    const barkMats = makeBarkTextures(renderer).map(barkMaterial);
     const leafMats = leafTex.map(leafMaterial);
+    // (two: three sets the leaf texture and alpha test on the crowns' one; sharing it with the trunks would recompile
+    // it at every switch)
+    const depthTrunk = depthMaterial(), depthCrown = depthMaterial();
     this.meshes = [];   // [species][lod] = {trunk, crown, attr}
     for (let sp = 0; sp < SPECIES.length; sp++) {
       const row = [];
       for (let lod = 0; lod < 3; lod++) {
-        const g = buildTree(sp, lod, 1);
+        const g = this.geo[sp][lod];
         const cap = Math.max(1, lod === 2 ? this.perSpecies[sp] : Math.min(this.perSpecies[sp], lod === 0 ? 3000 : 15000));
         const im = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage);
         const ic = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
-        const mk = (geo, mat, name) => {
+        const ish = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage);
+        const mk = (geo, mat, name, depthMat) => {
           if (!geo.index || geo.index.count === 0) return null;
+          geo.setAttribute('aShape', ish);
           const m = new THREE.InstancedMesh(geo, mat, cap);
           m.instanceMatrix = im; m.instanceColor = ic; m.count = 0;
           m.frustumCulled = false; m.castShadow = lod < 2; m.receiveShadow = true; m.name = name;
+          m.customDepthMaterial = depthMat;
           this.group.add(m); return m;
         };
-        row.push({ trunk: mk(g.trunk, barkMat, `trunk_${SPECIES[sp]}_${lod}`), crown: mk(g.crown, leafMats[g.leafTex], `crown_${SPECIES[sp]}_${lod}`), im, ic, cap, n: 0 });
+        row.push({ trunk: mk(g.trunk, barkMats[g.barkTex], `trunk_${SPECIES[sp]}_${lod}`, depthTrunk), crown: mk(g.crown, leafMats[g.leafTex], `crown_${SPECIES[sp]}_${lod}`, depthCrown), im, ic, ish, cap, n: 0 });
       }
       this.meshes.push(row);
     }
@@ -191,6 +256,7 @@ export class Trees {
         if (e.n >= e.cap) continue;
         e.im.array.set(this.mat.subarray(k * 16, k * 16 + 16), e.n * 16);
         e.ic.array.set(this.col.subarray(k * 3, k * 3 + 3), e.n * 3);
+        e.ish.array[e.n * 2] = this.shape[k * 2]; e.ish.array[e.n * 2 + 1] = this.shape[k * 2 + 1];
         e.n++;
       }
     }
@@ -201,6 +267,7 @@ export class Trees {
       if (e.n) {
         e.im.clearUpdateRanges(); e.im.addUpdateRange(0, e.n * 16); e.im.needsUpdate = true;
         e.ic.clearUpdateRanges(); e.ic.addUpdateRange(0, e.n * 3); e.ic.needsUpdate = true;
+        e.ish.clearUpdateRanges(); e.ish.addUpdateRange(0, e.n * 2); e.ish.needsUpdate = true;
       }
       tot += e.n;
     }

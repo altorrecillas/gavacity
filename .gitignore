@@ -38,6 +38,10 @@ __pycache__/
 # salidas de las pruebas de noche y lluvia y del tráfico (capturas, registros, planos): se rehacen con sus herramientas
 /tools/review/clima/*/
 /tools/review/clima/*.log
+# trees: Street View captures, renders, and the copy of the old tree pack used by antes.html (10 MB)
+/tools/review/arboles/sv/
+/tools/review/arboles/fotos/
+/tools/review/arboles/antes/trees.bin.gz
 /tools/review/trafico/capturas/
 /tools/review/trafico/planos/
 

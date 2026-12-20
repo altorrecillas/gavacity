@@ -346,6 +346,42 @@ fino en eje y bordes), `perfil.py` (perfil y pendiente a lo largo de una línea 
 varios terrenos), `edificios.py A B` (el pie de los edificios), `tableros.mjs A [B]` (los tableros que se pierden o
 nacen) y `fotos.sh <sufijo>` (nueve vistas 3D de control con `gavanite-qa`, en `fotos/`, fuera del repositorio).
 
+**Los árboles** (`step_trees`, `src/world/treeGen.js` y `trees.js`, 2026-12-20). Cada árbol del paquete es una
+posición, una altura y un radio de copa medidos (LiDAR del ICGC y troncos del 1:1000 del AMB) y una especie por el
+sitio. Lo que se corrigió al mirar la avinguda de l'Eramprunyà desde un móvil:
+
+- **Nada de árboles de balcón**: la máscara de edificios con la que el LiDAR busca copas se ensancha 1,5 m (antes
+  0,5 m), lo que sobresalen balcones, toldos y aleros; un balcón con plantas salía como un árbol de 17,7 m pegado a
+  la fachada. Se van 5.405 copas falsas (el 97 % a menos de 3 m de un edificio; en la ortofoto, verde mediano −1
+  frente a 16 de las que se quedan). Un tronco medido sin copa detectada toma la altura del modelo de copas sin
+  contar los píxeles de edificio (2.185 árboles pequeños dejan de medir lo que el bloque) y un radio de 0,28 × la
+  altura hasta 2,6 m y, pasado eso, hasta 0,8 × la distancia al tronco vecino (máximo 4,5 m: los plátanos de 15 m
+  de una rambla salían con copa de 2,6 m); 3.795 copas crecen, sin cambiar posiciones, alturas ni especies (árboles
+  con alto/radio de más de 4: 6.937 → 4.801).
+- **El modelo no se estira**: antes cada modelo se escalaba distinto en alto y en ancho para llegar a lo medido, y un
+  árbol de 4 m de copa medido con 17 m quedaba como un palo con una bola encima. Ahora la copa toma el radio medido
+  con escala uniforme y solo lo que queda por debajo de la copa (tronco y arranque de las ramas) se alarga o se
+  acorta (atributo `aShape`, en el shader de hojas, de corteza y de sombra).
+- **Árboles que crecen rama a rama**: pino piñonero (tronco alto y copa en paraguas), pino carrasco (abierto, de
+  matas), plátano (tronco a 4 m que se abre en ramas que suben), frondoso de calle y olivo salen de un esqueleto de
+  tronco, ramas y ramitas con las hojas en las puntas; la luz del cielo dentro de cada copa se calcula con una rejilla
+  de densidad (las hojas de dentro, más oscuras). Palmeras, ciprés y arbusto siguen con su forma, con texturas nuevas.
+- **Corteza de verdad**: seis cortezas pintadas con su mapa de normales (piñonero de placas, gris de surcos, plátano
+  a manchas, base de hojas de palmera, gris lisa y fibra de washingtonia), con colores medios de corteza real (antes
+  un albedo de 0,08 para todas: troncos negros en la sombra).
+- **Cada árbol distinto sin más llamadas de dibujo**: cada instancia deja fuera un 14 % de sus hojas (otras en cada
+  árbol) y gira la textura de las hojas a su manera.
+
+Coste, con `coste.mjs` en un RTX 3060 Ti a 1280×720 (dibujo + sombras, sin posproceso): los árboles pasan de 1,8 a
+2,1 ms en la vista del móvil y quedan igual o mejor en el pinar (3,2 → 3,3) y el monte (3,3 → 2,0); las mismas
+llamadas de dibujo y del orden del doble de triángulos (lo que más pesa son los cerca de 100 m, `LOD_D`).
+Herramientas, en `tools/review/arboles/`: `galeria.html` (las nueve especies con los materiales del juego, `?one=N`
+encuadra una, `?tex=1` enseña las texturas), `hoja_especies.sh <etiqueta>` (hoja de contactos de las nueve),
+`modelos.mjs [antes]` (triángulos y medidas de cada modelo), `antes.html` (el juego con los árboles de antes del
+cambio, datos incluidos), `antes_despues.sh [vista…]` (antes | después desde los mismos sitios, con la referencia de
+Street View en `sv/`) y `coste.mjs <pose>` (lo que cuesta dibujarlos, antes y ahora). Fotos y capturas quedan fuera
+del repositorio.
+
 ## Fuentes de datos y atribuciones
 
 | Datos | Uso en el juego | Licencia |

@@ -1,14 +1,15 @@
 // WebGL context loss mid-game: render a pose, lose the context (WEBGL_lose_context), restore it, let the world
 // rebuild and render the same pose again. The two frames should match (mean abs difference printed) and the
 // console should show no GL errors; the page's memory before and after is printed too.
-// usage: node ctxloss.mjs <x> <z> <heading deg> <outdir>   (game served at http://127.0.0.1:8123; TRACE=1: see below)
+// usage: node ctxloss.mjs <x> <z> <heading deg> <outdir>   (game served at http://127.0.0.1:8123, PORT=… for another;
+// TRACE=1: see below)
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 import fs from 'fs';
 const [x, z, h, outDir] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
 const W = 960, H = 600;
-const url = `http://127.0.0.1:8123/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&pr=1`;
+const url = `http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&pr=1`;
 const browser = await puppeteer.launch({ protocolTimeout: 900000, executablePath: '/usr/bin/chromium', headless: 'new',
   args: ['--no-sandbox', ...GL_ARGS, `--window-size=${W},${H}`] });
 const page = await browser.newPage();
