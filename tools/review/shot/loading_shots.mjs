@@ -2,6 +2,7 @@
 // ?holdload. Progress can be frozen at a value to see the screen mid-load.
 //   node shot/loading_shots.mjs tour/loading [wait seconds = 7] [progress 0..1 = 0.62; -1 = leave it, ready at the end]
 // -> <out>/<size>.jpg for a desktop, a laptop, a phone in portrait and in landscape, and a tablet.
+//   PORT=8151: another server (default 8123)
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 import fs from 'fs';
@@ -24,7 +25,7 @@ for (const s of SIZES.filter(s => !only || only.includes(s.id))) {
   await page.setViewport(s);
   page.on('console', m => { if (m.type() === 'error') console.log('[console.error]', s.id, m.text().slice(0, 300)); });
   page.on('pageerror', e => console.log('[pageerror]', s.id, e.message));
-  await page.goto(`http://127.0.0.1:8123/index.html?holdload&nocache=${Date.now()}`, { waitUntil: 'load', timeout: 120000 });
+  await page.goto(`http://127.0.0.1:${process.env.PORT || 8123}/index.html?holdload&nocache=${Date.now()}`, { waitUntil: 'load', timeout: 120000 });
   if (prog >= 0) {
     // freeze the progress at a mid-load value (main.js keeps reporting; this wins every 50 ms)
     await page.evaluate((p) => {
