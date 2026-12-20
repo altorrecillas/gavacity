@@ -40,3 +40,6 @@ __pycache__/
 /tools/review/clima/*.log
 /tools/review/trafico/capturas/
 /tools/review/trafico/planos/
+
+# photos of the terrain review (tools/review/terreno/fotos.sh): large, regenerated on demand
+/tools/review/terreno/fotos/

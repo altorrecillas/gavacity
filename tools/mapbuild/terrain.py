@@ -70,26 +70,46 @@ def lidar_grid(lid, xs, zs, step, log=print):
     return out
 
 
+def dequantize(v):
+    """The MDT is stored in whole metres: a slope is a staircase with a 1 m step every few metres (a road that climbs
+    at 5 % has one every 20 m). The smoothest surface that stays within half a metre of the stored values."""
+    lo, hi = v - 0.5, v + 0.5
+    s = v.copy()
+    for sg in (6.0, 3.0, 1.5):
+        for _ in range(3):
+            s = np.clip(ndimage.gaussian_filter(s, sg), lo, hi)
+    return ndimage.gaussian_filter(s, 1.0)
+
+
+def merge_lidar(h, lh, log=print):
+    """Centimetric LiDAR terrain (ICGC AMB 2022) wherever it exists, as it is. The MDT around it is moved to meet it:
+    it takes the difference between the two at the edge of the LiDAR (smoothed over 20 m), fading over 400 m.
+    (Before, the LiDAR faded into the MDT over its last 60 m: a band of stairs and bumps inside the surveyed zone.)"""
+    ok = np.isfinite(lh)
+    if not ok.any():
+        return h, ok
+    d = np.where(ok, lh - h, 0.0)
+    log(f'lidar - mdt median offset {float(np.median(d[ok])):.2f} m, p05 {float(np.percentile(d[ok], 5)):.2f}, p95 {float(np.percentile(d[ok], 95)):.2f}')
+    den = ndimage.gaussian_filter(ok.astype(np.float32), 5.0)
+    ds = np.where(den > 1e-3, ndimage.gaussian_filter(d.astype(np.float32), 5.0) / np.maximum(den, 1e-3), 0.0)
+    dist, (jj, ii) = ndimage.distance_transform_edt(~ok, return_indices=True)      # outside: the nearest LiDAR node
+    ext = ndimage.gaussian_filter(ds[jj, ii], 4.0)
+    q = np.clip(1 - dist * NEAR_STEP / 400.0, 0, 1)
+    out = h + ext * q * q * (3 - 2 * q)
+    wl = np.clip(ndimage.distance_transform_edt(ok) * NEAR_STEP / 16.0, 0, 1)        # the last 16 m ease into it
+    return np.where(ok, wl * np.nan_to_num(lh) + (1 - wl) * (h + ds), out), ok
+
+
 def build_near(dem, o, lid=None, log=print):
     x0, x1, z0, z1 = geo.DET_X0, geo.DET_X1, geo.DET_Z0, geo.DET_Z1
     xs, zs, h = dem.grid(x0, x1, z0, z1, NEAR_STEP)
     raw = h.copy()
-    # adaptive smoothing: the MDT is stored in integer metres → terraces on flat land
-    gy, gx = np.gradient(ndimage.gaussian_filter(h, 1.0), NEAR_STEP)
-    slope = np.hypot(gx, gy)
-    hs = ndimage.gaussian_filter(h, 2.2)
-    hm = ndimage.gaussian_filter(h, 0.8)
-    w = np.clip((slope - 0.04) / 0.20, 0, 1)
-    h = hs * (1 - w) + hm * w
+    h = dequantize(h)
     if lid is not None:
-        # centimetric LiDAR terrain (ICGC AMB 2022) wherever it exists, faded into the MDT over 60 m
-        lh = lidar_grid(lid, xs, zs, NEAR_STEP, log)
-        ok = np.isfinite(lh)
-        if ok.any():
-            dz = float(np.median(lh[ok] - h[ok]))
-            log(f'lidar - mdt median offset {dz:.2f} m, p05 {float(np.percentile(lh[ok] - h[ok], 5)):.2f}, p95 {float(np.percentile(lh[ok] - h[ok], 95)):.2f}')
-            wl = np.clip(ndimage.distance_transform_edt(ok) * NEAR_STEP / 60.0, 0, 1)
-            h = np.where(ok, wl * np.nan_to_num(lh) + (1 - wl) * (h + dz * wl), h)
+        h, _ = merge_lidar(h, lidar_grid(lid, xs, zs, NEAR_STEP, log), log)
+    # the carriageways: smooth along the road and level across it (roadgrade.py)
+    import roadgrade
+    h = roadgrade.grade(xs, zs, h, *roadgrade.axes(o), lid, log)
     # coastline & sea
     sea = sea_polygon(o, (x0, z0, x1, z1))
     seam = raster_mask(sea, xs, zs) if not sea.is_empty else np.zeros_like(h, bool)

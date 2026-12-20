@@ -11,10 +11,14 @@ import { extractStatics } from '../../../src/world/collision.js';
 import { Ground } from '../../../src/world/ground.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-export function loadMap(root = ROOT) {
-  const gz = (f) => { const b = zlib.gunzipSync(fs.readFileSync(path.join(root, 'assets/map', f))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
+// heights: a folder with another terrain (terrain.json, height_near.bin.gz, height_far.bin.gz, feet.bin.gz), to try a
+// terrain build before it replaces the one in assets/map (tools/review/terreno/saltos.mjs)
+export function loadMap(root = ROOT, heights = null) {
+  const TERR = new Set(['height_near.bin.gz', 'height_far.bin.gz', 'feet.bin.gz']);
+  const dir = (f) => (heights && TERR.has(f) ? heights : path.join(root, 'assets/map'));
+  const gz = (f) => { const b = zlib.gunzipSync(fs.readFileSync(path.join(dir(f), f))); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
   const pack = (f) => parsePack(gz(f));
-  const tmeta = JSON.parse(fs.readFileSync(path.join(root, 'assets/map/terrain.json'), 'utf8'));
+  const tmeta = JSON.parse(fs.readFileSync(path.join(heights || path.join(root, 'assets/map'), 'terrain.json'), 'utf8'));
   const near = new HeightField(tmeta.near, new Uint16Array(gz('height_near.bin.gz')), tmeta.offset, tmeta.scale);
   const far = new HeightField(tmeta.far, new Uint16Array(gz('height_far.bin.gz')), tmeta.offset, tmeta.scale);
   if (tmeta.feet && near.setFeet) near.setFeet(new Float32Array(gz('feet.bin.gz')));

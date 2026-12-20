@@ -269,6 +269,83 @@ Las marcas viales (`omarks`) se miden sobre la ortofoto de 10 cm del ICGC; sus t
 
 `tools/mapbuild/inspect_area.py` genera hojas de inspección (ortofoto + capas) para revisar el mapa calle a calle.
 
+**Calzada y acera, regla a regla** (`step_vectors`, 2026-12-19). La calzada sale de los bordillos medidos (AMB 1:1000)
+y del LiDAR, y la acera es lo que queda entre la calzada y las fachadas. Lo que se corrigió al repasar el mapa con los
+circuitos del juego de carreras encima:
+
+- **Por el eje de una calle se puede pasar**: `snap_asphalt_to_curbs` ya no deja una lengua de acera cruzando el eje de
+  una calle de coches (`_axis_through`); antes un bordillo mal emparejado cerraba el paso.
+- **Un coche aparcado no es una isleta**: los huecos que el LiDAR abría en la calzada bajo furgonetas y coches (con su
+  altura y su tamaño) se rellenan; las isletas de verdad se quedan.
+- **El color del asfalto** se mide solo donde la ortofoto enseña asfalto (ni bajo copas de árbol ni sobre pintura o
+  coches de color).
+- **Los caminos sin asfaltar no tienen acera** a los lados.
+- **Jardineras** (`ct1m_medians`): una línea de parterre que se cierra sobre sí misma dentro de la calzada es una
+  jardinera, no una mediana: se recorta de la calzada con su forma (antes se dibujaba como una tira de seto por
+  mitad de la calle y dejaba pasos de 2 m). Si está plantada lleva su seto a lo largo; si da a un bordillo, el hueco
+  hasta él se cierra. Las de más de 40 m² son **jardines** (la isla de una rotonda, una plaza con su fuente): suelo
+  abierto, sin acera ni seto. En el último pase: 128 jardineras sin plantar, 14 plantadas, 27 pegadas a un bordillo
+  y 37 jardines.
+
+Herramientas de repaso del suelo, en `tools/review/suelo/` (leen la geometría de `cache/raw/_cache/vectors_geo.pkl`):
+`mide.py <geo.pkl> [<geo de antes.pkl> [cambios.json]]` (hectáreas de calzada y acera, metros de eje que caen sobre
+acera, isletas por tamaño y, con dos geometrías, lo ganado y lo perdido pieza a pieza), `compara.py <salida.jpg>
+"x,z,radio"…` (la ortofoto junto al mapa, o antes | después con `ANTES=`), `islas.py` (los huecos de la calzada) y
+`ejes_en_acera.mjs` (los tramos de eje sobre acera, desde el juego). Antes de dar por buena una regla nueva: copia de
+la geometría anterior en `cache/respaldo/`, `mide.py` contra ella y hojas de antes y después de los sitios que cambian.
+
+**El suelo bajo las calzadas** (`tools/mapbuild/terrain.py` y `roadgrade.py`, 2026-12-20). Fuera de la zona LiDAR el
+relieve sale del MDT05 del IGN, que guarda **metros enteros**: una carretera que sube al 5 % era una escalera con un
+escalón de 1 m cada 20 m (en la subida de Begues la pendiente saltaba de 1,7 % a 13,7 % y los coches despegaban).
+Lo que hace ahora `build_near`, en orden:
+
+- `dequantize`: suaviza el MDT sin apartarse más de medio metro de lo guardado (tres pasadas de σ 24, 12 y 6 m con
+  tope de ±0,5 m y un gaussiano final de 4 m).
+- `merge_lidar`: el LiDAR de 0,5 m se queda tal cual; fuera, el MDT se corrige con la diferencia LiDAR − MDT de la
+  franja de contacto, extendida hacia fuera y apagada en 400 m (antes se fundían en los últimos 60 m del LiDAR y
+  quedaba un escalón en el borde).
+- `roadgrade.grade`: el perfil de cada vía con firme (clases 1 a 9 y pistas) cada 2 m, la mediana de cinco puntos del
+  LiDAR fino sobre el eje (o la malla fuera de él), suavizado con un spline sobre toda la red a la vez para que las
+  calles coincidan en los cruces (λ 16 m con LiDAR y 60 m sin él, tolerancia 0,35 y 1,0 m). Las muestras a más de 1 m
+  de un perfil largo de referencia (una riera bajo la calle, un tablero encima) no cuentan y el perfil las salta. En
+  la malla, la calzada queda a la altura de su perfil, con la inclinación transversal que mide el LiDAR (hasta un 7 %;
+  la mitad de las calles tienen 1,3 % o más) hasta 1 m más allá del bordillo (2 m sin LiDAR) y al menos a 4,5 m del
+  eje; después un talud vuelve al terreno en 3 m (20 m sin LiDAR, donde nadie midió el talud y uno más estrecho que
+  la malla deja celdas retorcidas). Junto a una calle medida, lo que esté a otro nivel (más de 1,5 m) se queda; bajo
+  un tablero de puente el suelo no sube nunca; los últimos 12 m de una calle que acaba en un puente quedan como se
+  midieron.
+
+Resultado, medido con las herramientas de abajo sobre los ejes de las calles de coches: cambios bruscos de pendiente
+(más de 7 puntos entre los 5 m de antes y los de después) 739 → 240 (zona LiDAR 472 → 189, borde 19 → 12, MDT
+248 → 39); calzada inclinada de lado más de un 8 %: 7,2 → 3,0 km en el LiDAR y 16,1 → 0,8 km fuera; distancia del eje
+del juego al LiDAR fino: 2,3 → 1,6 cm de media y 18 → 12 cm en el p99 (en los bordes de la calzada, igual: 4,4 cm). En
+la subida de Begues la pendiente va de 1,7 a 8,3 % sin badenes (antes de 2,4 a 11,8 %). El 94,6 % de los nodos de la
+zona LiDAR se mueve menos de 5 cm; los edificios conservan planta y altura y su pie sigue al terreno (en el LiDAR, el
+93,5 % se mueve menos de 5 cm y ninguno más de 0,43 m). Los tableros de puente pasan de 70 a 68: los dos que se
+pierden están fuera de la zona de juego (el puente del passeig de la Pineda sobre la C-31 en Castelldefels, que era
+una rampa, y uno de una pista sobre una cuneta) y se pierden ya al quitar los metros enteros, sin explanar nada.
+Variantes probadas y descartadas: respetar el otro nivel desde el mismo bordillo (saltos en el LiDAR 222 → 275),
+escribir cada calzada por encima de los taludes de las demás (fuera del LiDAR 39 → 50 saltos y 0,8 → 2,0 km de
+calzada torcida) y un talud de 6 m fuera del LiDAR (celdas retorcidas más de 1 m: 1.533 → 4.844, un damero de luz al
+borde de las carreteras de montaña; con 20 m, 1.062). Lo que queda: más de la mitad de los 189 saltos de la zona
+LiDAR están junto a puentes y túneles (rampas de autopista sin puente en OpenStreetMap, estribos); el resto son
+celdas de muro de contención que cruzan un eje, rampas de garaje y rieras bajo calles sin puente.
+
+**Sombreado del terreno** (`src/world/terrain.js`): las teselas no llevaban atributo `normal` y three.js sombreaba
+cada triángulo plano (`FLAT_SHADED`, la normal de las derivadas de pantalla) sin usar la normal suave que el shader
+calcula del mapa de alturas; cada celda retorcida se veía como un triángulo claro junto a uno oscuro. Ahora llevan
+una normal de relleno y el terreno se sombrea liso.
+
+Después de cambiar el terreno hay que rehacer lo que guarda su altura: `terrain buildings trees props`. Para probar
+un paso sin tocar la caché, `GAVA_CACHE=<carpeta>` le da otra (con enlaces a los `.pkl` que no cambian).
+Herramientas, en `tools/review/terreno/`: `saltos.mjs [--alturas <carpeta>] [--json f] [--antes f]` (los saltos y la
+inclinación lateral por zona, desde el juego, con los tableros de puente; `saltos_antes.json` y `saltos_despues.json`
+son las listas de este cambio), `pendientes.py` (lo mismo sobre la malla desnuda), `cambios.py A B` (nodos que
+cambian por zona y tamaño, celdas retorcidas y las manchas mayores), `fidelidad.py A [B…]` (la malla frente al LiDAR
+fino en eje y bordes), `perfil.py` (perfil y pendiente a lo largo de una línea o de una pista de Gava Circuit en
+varios terrenos), `edificios.py A B` (el pie de los edificios), `tableros.mjs A [B]` (los tableros que se pierden o
+nacen) y `fotos.sh <sufijo>` (nueve vistas 3D de control con `gavanite-qa`, en `fotos/`, fuera del repositorio).
+
 ## Fuentes de datos y atribuciones
 
 | Datos | Uso en el juego | Licencia |

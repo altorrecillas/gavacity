@@ -18,7 +18,7 @@ import geo, dem as demmod, osm as osmmod, terrain
 RAW = os.path.abspath(sys.argv[1])
 OUT = os.path.abspath(sys.argv[2])
 STEPS = sys.argv[3:] or ['all']
-CACHE = os.path.join(RAW, '_cache')
+CACHE = os.environ.get('GAVA_CACHE') or os.path.join(RAW, '_cache')     # GAVA_CACHE: try a step without touching the cache
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(CACHE, exist_ok=True)
 DEBUG = os.path.join(RAW, '_debug')
@@ -243,14 +243,25 @@ def _curb_side_heights(faces, cub, LID, step=0.75, off=0.6):
     return out
 
 
-def asphalt_colour(up, mask, log=print, B=8):
+def asphalt_colour(up, mask, log=print, B=8, skip=None):
     """Albedo of the carriageway, street by street, from the orthophoto: in 8 m blocks, the mean colour of the asphalt
     pixels between the 50th and 90th luminance percentile (sunlit asphalt: no shadows, cars or paint), blocks without
     asphalt filled from the nearest one, smoothed, and mapped to albedo around an aged-asphalt grey (sRGB 104: Gavà's
-    old asphalt is a light warm grey, new asphalt is darker)."""
+    old asphalt is a light warm grey, new asphalt is darker).
+
+    skip: cells where the photo does not show the road (under tree crowns, per the LiDAR). Those and the pixels that
+    are not asphalt-coloured (the green of a crown, the brown of pine needles and earth: saturated, where asphalt is a
+    near-neutral grey) are left out, so a street under pines takes the colour of its nearest open stretch instead of
+    coming out green or brown (the streets of Gavà Mar)."""
     from scipy import ndimage as _nd
     from PIL import Image
     H, W = mask.shape
+    mx, mn = up.max(-1), up.min(-1)
+    grey = (mx - mn) <= 0.16 * mx + 6.0
+    n0 = int(mask.sum())
+    mask = mask & grey if skip is None else mask & grey & ~skip
+    log('asphalt colour: carriageway cells', n0, 'seen and asphalt-coloured', int(mask.sum()))
+    del mx, mn, grey
     Hb, Wb = H // B, W // B
     def blocks(a):
         return a[:Hb * B, :Wb * B].reshape(Hb, B, Wb, B, *a.shape[2:]).swapaxes(1, 2).reshape(Hb, Wb, B * B, *a.shape[2:])
@@ -369,12 +380,35 @@ def paving_tint(t3, tkind, log=print, cell=8.0, nsamp=24):
     return tint
 
 
-def snap_asphalt_to_curbs(asphalt, blocks, LID=None, tile=128.0, cell=16.0):
+def _axis_through(f, edge, axes, acls, atree, clear=1.25):
+    """True when a carriageway axis runs through the piece `f` clear of its curb-bounded outline `edge`: at least
+    3 m of one road axis inside, 60 % of it (and 2.5 m) farther than `clear` from every curb of the piece. That is a
+    lane between its two curbs, whatever the LiDAR step across the curb says; a refuge island or a median is too
+    narrow for it, and a driveway over the sidewalk (a service way, class 7) comes in across the curb."""
+    for i in atree.query(f):
+        part = axes[i].intersection(f)
+        L = part.length
+        if L < 3.0:
+            continue
+        if acls[i] >= 7 and part.distance(edge) < 0.3:
+            continue
+        far = part.difference(edge.buffer(clear, quad_segs=3)).length
+        if far >= 2.5 and far >= 0.6 * L:
+            return True
+    return False
+
+
+def snap_asphalt_to_curbs(asphalt, blocks, LID=None, tile=128.0, cell=16.0, axes=None):
     """Replace the measured carriageway outline by the AMB 1:1000 curb lines wherever they bound it.
 
     The street space is cut by the curbs, the block fronts and a `cell` grid; a piece mostly covered by the
     measured asphalt becomes carriageway whole (exact curb corners), a piece bounded by a curb but barely
-    covered is sidewalk, and curbless pieces keep the measured outline."""
+    covered is sidewalk, and curbless pieces keep the measured outline.
+
+    axes: [(line, class)] of the motor roads. A piece with a road axis running along its middle, clear of its curbs,
+    is carriageway even when the LiDAR says it stands higher than what lies beyond its curbs (a road on a bank, under
+    pines, beside a ditch: the 16 m pieces at (872, 2380), (-3097, -1568) or (-1086, -846) that came out as sidewalk
+    slabs across the street; tools/review/suelo measures them) or when the measured outline barely covers it."""
     import ct1m as ct1m_mod
     import shapely
     from shapely.geometry import box, LineString
@@ -388,6 +422,9 @@ def snap_asphalt_to_curbs(asphalt, blocks, LID=None, tile=128.0, cell=16.0):
     bgeoms = np.array(bb, dtype=object)
     btree = shapely.STRtree(bgeoms) if len(bgeoms) else None
     shapely.prepare(asphalt)
+    ax_lines = np.array([a for a, c in axes], dtype=object) if axes else None
+    ax_cls = [c for a, c in axes] if axes else None
+    atree = shapely.STRtree(ax_lines) if axes else None
     x0, z0, x1, z1 = asphalt.bounds
     pieces = []
     stat = collections.Counter()
@@ -422,8 +459,24 @@ def snap_asphalt_to_curbs(asphalt, blocks, LID=None, tile=128.0, cell=16.0):
                 for g in osmmod.polys_of(f):
                     faces.append(g)
             dh = _curb_side_heights(faces, cub, LID) if LID is not None else np.full(len(faces), np.nan)
+            Awide = None
             for f, h in zip(faces, dh):
                 cov = f.intersection(A).area / f.area
+                raised, lowered = np.isfinite(h) and h > 0.05, np.isfinite(h) and h < -0.05
+                whole = cov >= 0.25 if lowered else (cov >= 0.5 and not raised)
+                if atree is not None and not whole:
+                    # would be dropped or cut back to the measured outline: unless a road axis runs through it
+                    edge = f.boundary.intersection(cub)
+                    if not edge.is_empty and edge.length < 0.85 * f.boundary.length and _axis_through(f, edge, ax_lines, ax_cls, atree):
+                        # whole only when its curbs are the outline (nothing of it farther than 2.5 m from the measured
+                        # carriageway): a piece open towards a field or a yard would spill over them, so that one
+                        # keeps the measured outline
+                        if Awide is None:
+                            Awide = A.buffer(2.5, quad_segs=2)
+                        whole = cov >= 0.25 and f.difference(Awide).area <= max(1.0, 0.03 * f.area)
+                        pieces.append(f if whole else f.intersection(A))
+                        stat['carriageway (axis through)' if whole else 'carriageway (axis through), measured outline'] += 1
+                        continue
                 if np.isfinite(h) and h > 0.05:
                     stat['raised (sidewalk, island)'] += 1          # higher than the far side of its curbs
                 elif np.isfinite(h) and h < -0.05:
@@ -618,9 +671,11 @@ def lowveg_polys(region_m, asph_m, LV, LID, tile=512):
 def ct1m_medians(CT, asphalt, LV, LID):
     """Planted medians from the AMB map: a parterre line (VEG_07) running inside the carriageway with road on
     both sides. Side and width of the planter from the LiDAR hedge mask across the line (default 1.6 m).
-    Returns [(polygon, centreline, width)]."""
+    Returns [(polygon, centreline, width)]; a planter box comes as (polygon, centreline or None if nothing grows
+    in it, width, the carriageway behind its kerb side or None, True if it is a garden rather than a planter)."""
     import shapely, ct1m as ct1m_mod
     from shapely.ops import substring
+    from shapely.geometry import LineString, Polygon
     shapely.prepare(asphalt)
     offs = np.arange(-2.0, 2.01, 0.25)
     out = []
@@ -639,6 +694,55 @@ def ct1m_medians(CT, asphalt, LV, LID):
         if both.mean() < 0.3:
             st['not between carriageways'] += 1
             continue
+        # a parterre drawn as a box (a closed outline, or three sides of one whose fourth side is the kerb it
+        # stands against) is the bed itself: the planter is what the line encloses, not a strip along the line
+        # (a strip made a tree pit between two parking spaces into a 5 x 7 m horseshoe with asphalt inside)
+        c_ = np.array(ln.coords)[:, :2]
+        gap = float(np.hypot(*(c_[0] - c_[-1])))
+        if len(c_) >= 3 and gap < 0.6 * ln.length:
+            box = Polygon(c_)
+            if not box.is_valid:
+                box = box.buffer(0)
+            if box.geom_type == 'Polygon' and box.area >= 1.5:
+                q_ = np.array(box.minimum_rotated_rectangle.exterior.coords)[:4]
+                e0, e1 = q_[1] - q_[0], q_[2] - q_[1]
+                l0, l1 = float(np.hypot(*e0)), float(np.hypot(*e1))
+                (a_, ea) = (l0, e0) if l0 >= l1 else (l1, e1)
+                b_ = min(l0, l1)
+                # only where the map has carriageway inside the box: an arc of a roundabout's rim or the edge of a
+                # garden block also closes into a compact shape, but what it encloses is already open ground
+                if b_ >= 0.9 and a_ <= 30.0 and box.area >= 0.6 * a_ * b_ and asphalt.intersection(box).area >= 0.5 * box.area:
+                    gx, gz = np.meshgrid(np.arange(box.bounds[0], box.bounds[2] + 0.01, 0.5), np.arange(box.bounds[1], box.bounds[3] + 0.01, 0.5))
+                    gx, gz = gx.ravel(), gz.ravel()
+                    kin = shapely.contains_xy(box, gx, gz)
+                    # a big box is a garden (the island of a roundabout, a square with its fountain), not a planter:
+                    # it only stops being carriageway, and stays open ground with whatever grows on it
+                    big = box.area > 40.0
+                    planted = False
+                    if kin.any() and not big:
+                        j, i = LID.ij(gx[kin], gz[kin])
+                        ok = (j >= 0) & (j < LID.H) & (i >= 0) & (i < LID.W)
+                        planted = bool(ok.any() and LV[j[ok], i[ok]].mean() > 0.25)
+                    cl_ = None
+                    if planted:                          # the hedge fills the bed: its axis is the long axis of the box
+                        c0 = np.array(box.minimum_rotated_rectangle.centroid.coords[0]); u_ = ea / a_
+                        cl_ = LineString([c0 - u_ * (a_ / 2 - 0.15), c0 + u_ * (a_ / 2 - 0.15)])
+                    # an open side is the kerb the box stands against: no lane runs behind it
+                    plug = None
+                    if gap > 0.5:
+                        m_ = (c_[0] + c_[-1]) / 2; g_ = c_[0] - c_[-1]
+                        nr = np.array([-g_[1], g_[0]]) / gap
+                        if np.dot(nr, m_ - np.array(box.centroid.coords[0])) < 0:
+                            nr = -nr
+                        ds_ = np.arange(0.4, 3.21, 0.3)
+                        on = shapely.contains_xy(asphalt, m_[0] + nr[0] * ds_, m_[1] + nr[1] * ds_)
+                        if not on.all():
+                            d_ = float(ds_[int(np.argmin(on))]) + 0.3
+                            plug = Polygon([c_[-1], c_[0], c_[0] + nr * d_, c_[-1] + nr * d_])
+                            st['boxes against a kerb'] += 1
+                    st['gardens' if big else 'boxes planted' if planted else 'boxes bare'] += 1
+                    out.append((box, cl_, float(np.clip(b_, 1.0, 3.0)), plug, big))
+                    continue
         st['medians'] += 1
         # vegetation profile across the line
         prof = np.zeros(len(offs))
@@ -1511,7 +1615,7 @@ def step_vectors():
     motor = [(r['poly'] if 'poly' in r else r['line'].buffer(r['w'] / 2, quad_segs=4)) for r in surf_roads if r['cls'] in V.MOTOR and not (r['flags'] & 32)]
     asphalt = unary_union(motor)
     if LID is not None:
-        asphalt = snap_asphalt_to_curbs(asphalt, blocks, LID)
+        asphalt = snap_asphalt_to_curbs(asphalt, blocks, LID, axes=[(r['line'], r['cls']) for r in surf_roads if r['cls'] in V.MOTOR and not (r['flags'] & 32)])
     log('sidewalk union')
     outer = unary_union([r['line'].buffer(r['w'] / 2 + r['sw'], quad_segs=4) for r in surf_roads if r['sw'] > 0])
     # Catastro urban blocks (manzanas): the public street space runs exactly from facade line to facade line
@@ -1538,6 +1642,8 @@ def step_vectors():
     import shapely
     plant = Polygon()
     medians = []
+    beds = []
+    gardens = []
     LV = get_lowveg() if LID is not None else None
     if LV is not None:
         am_ = raster_mask(asphalt, LID)
@@ -1547,32 +1653,64 @@ def step_vectors():
         hp = [g for g, im in hpm]
         med = [g.buffer(0.3, join_style=2).buffer(0.3).buffer(-0.3).simplify(0.15) for g, im in hpm if im and g.area >= 2.0]
         CTm = get_ct1m()
-        # a small LiDAR 'island' alone in the carriageway is a vehicle caught by the survey (a van stopped at a
-        # junction), not a planter: real islands are surveyed by the AMB map (garden / parterre) or bigger than a van
+        # a LiDAR 'island' alone in the carriageway that the AMB map does not draw as garden / parterre is a vehicle
+        # caught by the survey (a van stopped at a junction, a lorry in its lane, a row of parked cars or of
+        # containers), not a planter: inside the AMB sheets it needs 40 % of its area within 1.5 m of a surveyed
+        # garden line; outside them, where nothing is surveyed, the old rule stays (bigger than a van).
+        # (tools/review/suelo/islas.py: of 560 unbacked blobs sampled against the orthophoto, the planters were the
+        # backed ones; the unbacked 14-60 m2 ones were lorries, bin rows and parked cars, kerbs across a lane.)
         if med:
             import ct1m as ct1m_mod
             vegCT = unary_union([ln.buffer(1.5) for ln in ct1m_mod.lines2d(CTm, ('VEG_06', 'VEG_07'))]) if CTm else Polygon()
+            cov_ct = ct1m_mod.coverage(RAW) if CTm else None
+            if cov_ct is not None:
+                shapely.prepare(cov_ct)
+            shapely.prepare(vegCT)
+            def _planter(g):
+                if cov_ct is not None and cov_ct.contains(g.representative_point()):
+                    return g.intersects(vegCT) and g.intersection(vegCT).area >= 0.4 * g.area
+                return g.area >= 14.0 or g.intersects(vegCT)
             n0 = len(med)
-            med = [g for g in med if g.area >= 14.0 or g.intersects(vegCT)]
-            log('lidar islands dropped as vehicles (small, not surveyed)', n0 - len(med))
+            med = [g for g in med if _planter(g)]
+            log('lidar islands dropped as vehicles (not surveyed as garden)', n0 - len(med), 'kept', len(med))
         if CTm:
             medians = ct1m_medians(CTm, asphalt, LV, LID)
-            log('ct1m planted medians', len(medians), 'km %.1f' % (sum(m[1].length for m in medians) / 1000))
+            plugs = [m[3] for m in medians if len(m) > 3 and m[3] is not None]
+            gardens = [m[0] for m in medians if len(m) > 4 and m[4]]
+            beds = [m[0] for m in medians if m[1] is None and not (len(m) > 4 and m[4])]   # planter boxes with nothing the LiDAR sees growing
+            medians = [m for m in medians if m[1] is not None]
+            log('ct1m planted medians', len(medians), 'km %.1f' % (sum(m[1].length for m in medians) / 1000), 'bare planter boxes', len(beds),
+                'gardens', len(gardens), 'closed behind a kerb-side box', len(plugs))
             # a LiDAR median patch along a surveyed median is the same planter
-            if medians:
-                MU = unary_union([m[0] for m in medians]).buffer(1.0)
-                med = [g for g in med if g.intersection(MU).area < 0.5 * g.area] + [m[0] for m in medians]
+            if medians or beds or gardens:
+                MU = unary_union([m[0] for m in medians] + beds + gardens).buffer(1.0)
+                med = [g for g in med if g.intersection(MU).area < 0.5 * g.area] + [m[0] for m in medians] + beds + gardens + plugs
         stat_m = len(med)
         if med:
             M_ = unary_union(med)
             asphalt = asphalt.difference(M_).buffer(0)
-        plant = unary_union([g.buffer(0.25, join_style=2).buffer(0.3).buffer(-0.3).simplify(0.15) for g in hp] + [m[0] for m in medians]) if (hp or medians) else Polygon()
+        plant = unary_union([g.buffer(0.25, join_style=2).buffer(0.3).buffer(-0.3).simplify(0.15) for g in hp] + [m[0] for m in medians] + beds) if (hp or medians or beds) else Polygon()
         log('hedges in street space', len(hp), 'medians / islands cut from the carriageway', stat_m, 'm2 %.0f' % (unary_union(med).area if med else 0))
     bunion = unary_union([p.buffer(0.05) for p in bpolys if p.intersects(outer)]) if not outer.is_empty else None
     water_areas = []
     sidewalk = outer.difference(asphalt)
     if bunion is not None:
         sidewalk = sidewalk.difference(bunion)
+    if gardens:                       # a garden box is open ground: neither carriageway nor a slab of paving
+        sidewalk = sidewalk.difference(unary_union(gardens))
+    # an unpaved road (a sandy lane of Gavà Mar, a forest track on public ground) has no sidewalk: the public street
+    # space along it stays bare ground with the track painted on it, instead of a 14 cm slab of paving tiles with the
+    # track's axis inside (tools/review/suelo/ejes_en_acera.mjs). Next to a paved street only the track's own ribbon
+    # is cleared, so that street keeps its sidewalk.
+    dirt = [r for r in surf_roads if r['cls'] in V.MOTOR and (r['flags'] & 32)]
+    if dirt:
+        own = unary_union([r['line'].buffer(r['w'] / 2 + 0.3, quad_segs=2) for r in dirt])
+        along = unary_union([r['line'].buffer(r['w'] / 2 + 12.0, quad_segs=2) for r in dirt])
+        paved = unary_union([r['line'].buffer(r['w'] / 2 + 14.0, quad_segs=2) for r in surf_roads if r['cls'] <= 9 and not (r['flags'] & 32)
+                             and r['line'].intersects(along)])
+        a0 = sidewalk.area
+        sidewalk = sidewalk.difference(own.union(along.difference(paved)))
+        log('sidewalk cleared along unpaved roads m2', int(a0 - sidewalk.area), 'roads', len(dirt))
     sidewalk = sidewalk.buffer(0)
     log('sidewalk area m2', int(sidewalk.area))
     from shapely.geometry.polygon import orient
@@ -1825,7 +1963,15 @@ def step_paint():
         for mat, prio, rings, ni in G0['areas']:
             if mat == V.M['FOREST']:
                 fd.polygon([((x - geo.DET_X0) / gstep, (z - geo.DET_Z0) / gstep) for x, z in rings[0]], fill=255)
-        can &= town & ~(np.asarray(fim) > 0)
+        can_all = can.copy()
+        # ... and the carriageway anywhere: under the pines of Gavà Mar or of a road through the woods the photo
+        # shows crowns where the ground is asphalt
+        aim = Image.new('L', (base.shape[1], base.shape[0]), 0); ad = ImageDraw.Draw(aim)
+        for p_ in osmmod.polys_of(G0['asphalt']):
+            ad.polygon([((x - geo.DET_X0) / gstep, (z - geo.DET_Z0) / gstep) for x, z in p_.exterior.coords], fill=255)
+            for r_ in p_.interiors:
+                ad.polygon([((x - geo.DET_X0) / gstep, (z - geo.DET_Z0) / gstep) for x, z in r_.coords], fill=0)
+        can &= (town & ~(np.asarray(fim) > 0)) | (np.asarray(aim) > 0)
         log('canopy cells (town)', int(can.sum()), 'of', can.size)
         base = inpaint(base, ~can)
         # debug: Rambla de Maria Casas / centre
@@ -1911,7 +2057,8 @@ def step_paint():
     apply(im, 'DIRT_ROAD')
     # asphalt
     am = geom_mask(G['asphalt'])
-    apply(am, 'ASPHALT', asphalt_colour(up, np.asarray(am) > 127, log))
+    hidden = np.repeat(np.repeat(can_all, SS, 0), SS, 1) if LID is not None else None
+    apply(am, 'ASPHALT', asphalt_colour(up, np.asarray(am) > 127, log, skip=hidden))
     log('asphalt painted')
     # downsample
     out = Image.fromarray(np.clip(col, 0, 255).astype(np.uint8)).resize((W // SS, H // SS), Image.LANCZOS)

@@ -38,6 +38,11 @@ function makeTileGeometry(cells) {
   }
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  // a normal attribute, whatever it holds: without one three shades a standard material flat (FLAT_SHADED, one normal
+  // per triangle from the screen derivatives) and drops the normal the vertex shader works out from the height
+  // texture; every twisted cell then shows as a light triangle beside a dark one (a chequered band along the bank
+  // of a road cut into a hillside)
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((v, k) => (k % 3 === 1 ? 1 : 0)), 3));
   g.setAttribute('skirt', new THREE.Float32BufferAttribute(skirt, 1));
   g.setIndex(idx);
   return g;
@@ -212,7 +217,13 @@ ${FOOT_TEST}
   // shows clods and crumbs with dark crevices and lit / shaded faces, pale pebbles, clumps of weeds. Warped
   // Voronoi clods (~6.5 cm) + crumbs near the camera, 0.4 m clumps further out, each faded by the pixel footprint
   // (no shimmer) and shaded through the derivative bump in normal_fragment_maps.
-  float pxm = max(length(dFdx(wp)), length(dFdy(wp)));          // metres per pixel, long axis
+  // metres per pixel along the long axis of the pixel's footprint on the ground: the distance times the angle of a
+  // pixel (what a step of one pixel moves across the view ray), stretched by the slant of the surface. With the
+  // smooth normal and not with dFdx(wp): that one is constant over each triangle, and of the two triangles of a
+  // twisted cell (the bank of a road cut into a hillside) one got the detail and the other did not: a chequered
+  // band along the mountain roads, seen from 100-250 m with a low sun
+  vec3 pxV = normalize(vViewPosition), pxX = dFdx(vViewPosition), pxY = dFdy(vViewPosition);
+  float pxm = max(length(pxX - pxV * dot(pxX, pxV)), length(pxY - pxV * dot(pxY, pxV))) / max(abs(dot(normalize(vNormal), pxV)), 0.05);
   float mK = wNat * (1.0 - smoothstep(0.012, 0.05, pxm));        // 6 cm clods + crumbs: first ~5 m
   float cK = wNat * (1.0 - smoothstep(0.03, 0.12, pxm));         // 20-32 cm clods / weed clumps: ~10-15 m
   float mmK = wNat * (1.0 - smoothstep(0.08, 0.35, pxm));        // 0.4 m clumps: ~40 m
