@@ -190,7 +190,7 @@ async function boot() {
 
   let hidden = false, coverN = 0;
   const clock = new THREE.Timer();
-  let frames = 0, acc = 0, fps = 0;
+  let frames = 0, acc = 0, fps = 0, nLandmarks = -1;
   // dynamic resolution, except when the pixel ratio is pinned (?pr=, the review harness)
   const gpuShort = (Q.gpu || '?').replace(/^ANGLE \((.*)\)$/, '$1').replace(/\s*\(0x[0-9a-f]+\)|Direct3D.*$|OpenGL.*$|, *$/gi, '').replace(/^[^,]*,\s*/, '').replace(/[,\s]+$/, '').slice(0, 36);
   const governor = params.has('pr') ? null : new ResolutionGovernor(renderer, { cap: pixelRatioCap(), min: Q.prMin });
@@ -231,7 +231,9 @@ async function boot() {
     props.update(camera);
     if (traffic) { traffic.lights = weather.night; traffic.update(dt, camera.position); }
     landmarks.update(camera);
-    if ((frames & 63) === 0) weather.patchScene(landmarks.group);       // landmarks are built as the camera nears
+    // landmarks are built as the camera nears: the weather hooks go on as soon as one appears, before it is drawn
+    // (otherwise its shaders were compiled twice, plain when first seen and hooked a moment later)
+    if (landmarks.group.children.length !== nLandmarks || (frames & 63) === 0) { nLandmarks = landmarks.group.children.length; weather.patchScene(landmarks.group); }
     weather.update(dt, camera);
     treeUniforms.uTime.value = t;
     treeUniforms.uSunDir.value.copy(atmo.sunDir);
