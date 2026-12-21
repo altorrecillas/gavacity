@@ -211,7 +211,7 @@ async function boot() {
     const nb = buildings.rebuildLost(), ns = streets.rebuildLost();
     console.info('WebGL context restored: rebuilding', nb, 'building and', ns, 'street chunks');
   });
-  // at most 60 frames a second on 90/120/144 Hz screens (core/frameCap.js; ?fps=N, ?fps=0 lifts it)
+  // on phones and tablets, at most 60 frames a second on 90/120/144 Hz screens (core/frameCap.js; ?fps=N, ?fps=0 lifts it)
   const capFrame = frameCap();
   function frame(now) {
     if (!capFrame(now)) { requestAnimationFrame(frame); return; }

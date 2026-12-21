@@ -1,16 +1,18 @@
-// The 60 fps cap (src/core/frameCap.js), in a real browser. A headless Chromium has no real screen: with vsync off it
+// The 60 fps cap of phones and tablets (src/core/frameCap.js), in a real browser. A headless Chromium has no real screen: with vsync off it
 // calls requestAnimationFrame only when the last frame changed something, so it cannot stand for a 120 Hz phone.
 // So the page gets a fake screen: requestAnimationFrame replaced, before any script runs, by one that fires every
 // 1000/HZ ms with the vsync time as its timestamp (a late tick gets the last vsync, as a real screen does).
 // Counted over a few seconds: the requestAnimationFrame calls and the frames the map really draws (fly.update runs
 // once per frame drawn).
 //   PORT=8151 node fpscap.mjs ["&q=low"] [seconds=6]
-// Cases: 60, 90, 120 and 144 Hz with the cap (60 must lose no frame, the rest must draw 60), 120 Hz with ?fps=30, and
-// the real browser with no vsync and ?fps=0 (no cap: over 60, or the machine is too slow for the test to mean much).
+// Cases, as a phone (an Android user agent): 60, 90, 120 and 144 Hz (60 must lose no frame, the rest must draw 60),
+// 120 Hz with ?fps=30, and the real browser with no vsync and ?fps=0 (no cap: over 60). As a computer: 120 Hz with no
+// cap (well over 60, or the machine is too slow for the test to mean much) and with ?fps=60.
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 const [extra = '&q=low', secs = '6'] = process.argv.slice(2);
 const port = process.env.PORT || 8123;
+const PHONE = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: 'new',
   args: ['--no-sandbox', ...GL_ARGS, '--window-size=1280,720', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
 function fakeScreen(hz) {
@@ -31,11 +33,13 @@ function fakeScreen(hz) {
   window.cancelAnimationFrame = (id) => { q = q.filter((e) => e[0] !== id); };
 }
 let bad = 0;
-for (const [name, hz, q, lo, hi] of [
-  ['60 Hz', 60, '', 57, 61], ['90 Hz', 90, '', 57, 61], ['120 Hz', 120, '', 57, 61], ['144 Hz', 144, '', 56, 61],
-  ['120 Hz fps=30', 120, '&fps=30', 28.5, 31], ['sin vsync fps=0', 0, '&fps=0', 61, Infinity]]) {
+for (const [name, phone, hz, q, lo, hi] of [
+  ['móvil 60 Hz', 1, 60, '', 57, 61], ['móvil 90 Hz', 1, 90, '', 57, 61], ['móvil 120 Hz', 1, 120, '', 57, 61], ['móvil 144 Hz', 1, 144, '', 56, 61],
+  ['móvil 120 Hz fps=30', 1, 120, '&fps=30', 28.5, 31], ['móvil sin vsync fps=0', 1, 0, '&fps=0', 61, Infinity],
+  ['ordenador 120 Hz', 0, 120, '', 75, Infinity], ['ordenador 120 Hz fps=60', 0, 120, '&fps=60', 57, 61]]) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 720 });
+  if (phone) await page.setUserAgent(PHONE);
   if (hz) await page.evaluateOnNewDocument(fakeScreen, hz);
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
   await page.goto(`http://127.0.0.1:${port}/index.html?cam=-940,19.5,-1670,0,0.17&pr=1${extra}${q}`, { waitUntil: 'load', timeout: 180000 });
@@ -54,7 +58,7 @@ for (const [name, hz, q, lo, hi] of [
   }), +secs);
   const ok = r.drawn >= lo && r.drawn <= hi && !errs.length;
   if (!ok) bad++;
-  console.log(`${ok ? 'ok  ' : 'MAL '} ${name.padEnd(16)} dibuja ${r.drawn.toFixed(1)} fps · requestAnimationFrame ${r.calls.toFixed(0)}/s · entre fotogramas p5 ${r.p05.toFixed(1)} p50 ${r.p50.toFixed(1)} p95 ${r.p95.toFixed(1)} ms${errs.length ? ' · errores: ' + errs.slice(0, 2).join(' | ') : ''}`);
+  console.log(`${ok ? 'ok  ' : 'MAL '} ${name.padEnd(23)} dibuja ${r.drawn.toFixed(1)} fps · requestAnimationFrame ${r.calls.toFixed(0)}/s · entre fotogramas p5 ${r.p05.toFixed(1)} p50 ${r.p50.toFixed(1)} p95 ${r.p95.toFixed(1)} ms${errs.length ? ' · errores: ' + errs.slice(0, 2).join(' | ') : ''}`);
   await page.close();
 }
 await browser.close();

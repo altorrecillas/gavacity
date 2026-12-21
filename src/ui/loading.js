@@ -14,6 +14,8 @@
   const cap = document.getElementById('ldcap');
   const tip = document.getElementById('ldtip');
   const touch = matchMedia('(pointer: coarse)').matches;
+  // phones and tablets, as isMobileDevice() in src/core/quality.js: there the background is drawn at most 60 times a second
+  const mobileDevice = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && /macintosh/i.test(navigator.userAgent || ''));
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const go = document.getElementById('ldgo');
   if (go) go.querySelector('.ld-key').textContent = touch ? 'Toca' : 'Pulsa cualquier tecla';
@@ -99,7 +101,7 @@
   function startGL(inWorker) {
     const tier = touch || (navigator.hardwareConcurrency || 8) <= 4 ? 'low' : 'high';
     const init = { type: 'init', shots: shotData, w: innerWidth, h: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2), tier,
-      stats: params.has('glstats'), maxFps: params.get('fps') ? +params.get('fps') || 0 : 60 };   // (?fps=: src/core/frameCap.js)
+      stats: params.has('glstats'), maxFps: params.get('fps') ? +params.get('fps') || 0 : mobileDevice ? 60 : 0 };   // (src/core/frameCap.js)
     let worker = null;
     const onMsg = (m) => {
       if (m.type === 'ready') { root.classList.add('gl'); root.dataset.bg = inWorker ? 'worker' : 'main'; setTimeout(begin, 250); }

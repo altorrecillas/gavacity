@@ -279,8 +279,8 @@
     const raf_ = self.requestAnimationFrame ? (f) => self.requestAnimationFrame(f) : (f) => setTimeout(() => f(performance.now()), 16);
     const caf_ = self.cancelAnimationFrame ? (id) => self.cancelAnimationFrame(id) : clearTimeout;
     let slowFrames = 0, lastT = 0, statN = 0, statT = 0;
-    // at most opts.maxFps frames a second (60) on 90/120/144 Hz screens: the same gate as src/core/frameCap.js,
-    // copied here because this runs as a plain script
+    // at most opts.maxFps frames a second (60 on phones and tablets, none on a computer): the same gate as
+    // src/core/frameCap.js, copied here because this runs as a plain script
     const capFrame = ((fps) => {
       if (!(fps > 0)) return () => true;
       const step = 1000 / fps, slack = Math.min(3, step * 0.2);
@@ -293,7 +293,7 @@
         budget = Math.min(budget - step, step * 0.5);
         return true;
       };
-    })(opts.maxFps === undefined ? 60 : opts.maxFps);
+    })(opts.maxFps || 0);
 
     const frame = () => {
       if (stopped) return;

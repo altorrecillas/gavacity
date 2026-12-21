@@ -63,19 +63,22 @@ una pestaña que se pasa se cierra sin aviso. Medido con `tools/review/shot/mem.
   con numpy: diferencia media <0,1, máxima 1), y tras perder el contexto se vuelve a dibujar. Las dos imágenes grandes
   se descomprimen fuera del hilo principal y se suelta su copia en cuanto están en la gráfica, como ya hacía Gavá
   Circuit. En low, la gráfica pasa de 553 a 437 MB.
-- **Como mucho 60 fotogramas por segundo** (`src/core/frameCap.js`, 2026-12-21), en cualquier pantalla. Los móviles
-  y monitores de 90, 120 o 144 Hz llaman a `requestAnimationFrame` así de a menudo, y dibujar en cada llamada calienta
-  el teléfono y gasta batería sin que se note más suavidad. El tiempo entre llamadas se va sumando y se dibuja cuando
+- **Como mucho 60 fotogramas por segundo en móviles y tabletas** (`src/core/frameCap.js`, 2026-12-21). El ordenador
+  dibuja a lo que pida su pantalla. Los móviles de 90, 120 o 144 Hz llaman a `requestAnimationFrame` así de a menudo,
+  y dibujar en cada llamada los calienta y gasta batería sin que se note más suavidad. Qué es un móvil lo dice
+  `isMobileDevice()` de `quality.js` en cuanto se carga (antes solo lo miraba `detectTier`, y un juego con la calidad
+  elegida a mano no lo llamaba: ese móvil se quedaba sin los ahorros de memoria). El tiempo entre llamadas se va sumando y se dibuja cuando
   se junta un fotograma entero (con 3 ms de margen para los saltos del reloj). Lo que sobra pasa al siguiente, con un
   máximo de medio fotograma para que tras un tirón no recupere a ráfagas. Así 120 Hz dibuja uno de cada dos refrescos,
   90 Hz dos de cada tres y 144 Hz alterna dos y tres, y una pantalla de 60 Hz no se salta ninguno. Sin dibujar, la
   pantalla sigue enseñando el último fotograma. Lo usan el bucle del mapa, el reparto de subidas a la gráfica de
   `gpuOnly.js` (un lote por fotograma dibujado, no por refresco) y la animación de la pantalla de carga
-  (`loadingGL.js` lleva su propia copia: es un script normal). `?fps=30` lo baja y `?fps=0` lo quita (las herramientas
-  que miden sin límite de fotogramas, `perf.mjs`, `flight.mjs` y `arboles/coste.mjs`, lo quitan).
-  `tools/review/shot/fpscap.mjs` lo comprueba con una pantalla de mentira (un `requestAnimationFrame` cambiado que
-  salta a 60, 90, 120 o 144 Hz). En low dibuja 59,8 a 60 Hz y 60,0 a 90, 120 y 144 Hz; con `?fps=30`, 30,2; sin tope,
-  125.
+  (`loadingGL.js` lleva su propia copia: es un script normal). `?fps=N` lo pone en cualquier aparato (`?fps=30` en un
+  móvil, `?fps=60` en el ordenador) y `?fps=0` lo quita (las herramientas que miden sin límite de fotogramas,
+  `perf.mjs`, `flight.mjs` y `arboles/coste.mjs`, lo quitan). `tools/review/shot/fpscap.mjs` lo comprueba con una
+  pantalla de mentira (un `requestAnimationFrame` cambiado que salta a 60, 90, 120 o 144 Hz) y el agente de usuario
+  de un Android. En low, como móvil, dibuja 60,2 a 60 Hz, 59,2 a 90, 60,0 a 120 y 60,2 a 144 Hz, y con `?fps=30`
+  30,2. Como ordenador a 120 Hz dibuja 120, y con `?fps=60` 60.
 - Pendiente: la geometría de los edificios (132 MB de gráfica: muros 87, tejados 45, `memdetail.mjs` con
   `EXTRA="&keepgeo&q=low"`) se queda entera en todo el mapa. Bajarla pide un nivel de detalle lejano o guardar `fex` en
   menos bytes, y lo segundo cambia las semillas de las fachadas.

@@ -16,8 +16,17 @@ export const TIERS = {
   ultra:  { prCap: 2.0, prMin: 0.8, px: 3.6e6, msaa: true,  shadowSize: 4096, shadowRange: 180, ssao: true,  grass: true,  hi: true,  ds: 1.25 },
 };
 
+// Phones and tablets, from the user agent (iPadOS says it is a Mac, but it has touch points). Known as soon as this
+// module loads, whatever the tier and whether or not detectTier runs (a game where the player chose the quality by
+// hand does not call it): the memory savings (mobileLite) and the 60 fps cap (frameCap.js) hang on it.
+export function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /android|iphone|ipad|ipod|mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua));
+}
+
 // the live settings, read by the world modules when they are built
-export const Q = { tier: 'high', gpu: '', mobile: false, ...TIERS.high };
+export const Q = { tier: 'high', gpu: '', mobile: isMobileDevice(), ...TIERS.high };
 
 // Phones and tablets share their memory between the processor and the graphics, and a tab that takes too much is
 // closed without warning (iOS reloads it, Android kills it): there the memory savings apply whatever the tier, and on
@@ -75,8 +84,7 @@ export function detectTier(params) {
   const info = gpuInfo();
   Q.gpu = info ? info.name : '';
   Q.maxTex = info ? info.maxTex : 4096;
-  const ua = navigator.userAgent;
-  const mobile = /android|iphone|ipad|ipod|mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua));
+  const mobile = isMobileDevice();
   Q.mobile = mobile;                                    // (phones and tablets: memory savings whatever the tier, mobileLite)
   if (forced && TIERS[forced]) { Q.forced = true; return forced; }
   if (!info) return 'low';                             // no WebGL2: the game will not run well, if at all
