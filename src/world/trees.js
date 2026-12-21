@@ -23,6 +23,12 @@ export const treeUniforms = {
   uLeafTr: { value: 0.3 },      // diffuse transmission: sunlight scattered through the leaves, seen from any side
   uThin: { value: 0.14 },       // share of leaf cards each tree leaves out (a different few per tree: no two crowns alike)
   uBarkSky: { value: 1.25 },    // sky and bounce light on bark (a trunk in the shade is still grey-brown, not black)
+  // a clear view for a chase camera (set every frame by a game; both 0 = off, as in the map viewer): leaves within
+  // uFocus.w metres of the line from the camera to uFocus.xyz (the player), and leaves closer to the camera than
+  // uNearFade metres, are dithered out (screen-door, 4×4 Bayer: the crown thins out instead of popping). Their shadows
+  // stay. Without it the camera following a car down a tree-lined street ends up inside a crown, a screen of leaves
+  uFocus: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uNearFade: { value: 0 },
 };
 
 // trunk stretch (see the header): below the crown base the model is scaled by k, above it moved up
@@ -65,6 +71,29 @@ const instanceBuffers = (cap) => ({
   ish: new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage),
 });
 
+// the clear view (treeUniforms.uFocus, uNearFade): true where this leaf fragment is dithered out
+const CLEAR_VIEW_GLSL = /* glsl */`
+uniform vec4 uFocus;
+uniform float uNearFade;
+varying vec3 vLeafW;
+const float BAYER4[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+bool clearView() {
+  if (uFocus.w <= 0.0 && uNearFade <= 0.0) return false;
+  vec3 toP = vLeafW - cameraPosition, toF = uFocus.xyz - cameraPosition;
+  float p2 = dot(toP, toP), f2 = uFocus.w > 0.0 ? dot(toF, toF) : 0.0;
+  if (p2 > max(f2, uNearFade * uNearFade)) return false;     // beyond the player and the near zone: almost every leaf
+  float keep = 1.0;
+  if (uFocus.w > 0.0) {
+    float t = dot(toP, toF) / max(f2, 1e-4);
+    if (t > 0.0) keep = smoothstep(uFocus.w * 0.5, uFocus.w, length(toP - toF * t));
+  }
+  if (uNearFade > 0.0) keep = min(keep, smoothstep(uNearFade * 0.45, uNearFade, length(toP)));
+  if (keep >= 1.0) return false;
+  ivec2 q = ivec2(gl_FragCoord.xy) & 3;
+  return keep * 16.0 < BAYER4[q.y * 4 + q.x] + 0.5;
+}
+`;
+
 function leafMaterial(tex) {
   const m = new THREE.MeshStandardMaterial({
     map: tex, vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide,
@@ -72,7 +101,7 @@ function leafMaterial(tex) {
   });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, treeUniforms);
-    sh.vertexShader = 'uniform float uTime;\nuniform float uThin;\nattribute vec3 aCen;\nattribute vec3 aCard;\nattribute float aRnd;\nvarying float vThin;\n' + STRETCH_GLSL + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
+    sh.vertexShader = 'uniform float uTime;\nuniform float uThin;\nattribute vec3 aCen;\nattribute vec3 aCard;\nattribute float aRnd;\nvarying float vThin;\nvarying vec3 vLeafW;\n' + STRETCH_GLSL + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
 vec4 bbWorld = vec4(transformed, 1.0);
 #ifdef USE_INSTANCING
   bbWorld = instanceMatrix * bbWorld;
@@ -97,6 +126,7 @@ if (aCard.x > 0.0) {
   vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   bbWorld = modelMatrix * cw + vec4(camR * q.x + camU * q.y, 0.0);
 }
+vLeafW = bbWorld.xyz;
 vec4 mvPosition = viewMatrix * bbWorld;
 gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_vertex>', `
 #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
@@ -115,13 +145,13 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
   transformed += objectNormal * sin(uTime * 3.7 + dot(position, vec3(3.1, 2.3, 1.7))) * 0.025;
   vec3 swayOff = transformed - sw0;
   transformed.y = stretchY(transformed.y);`);
-    sh.fragmentShader = 'uniform vec3 uSunDir;\nuniform vec3 uSunCol;\nuniform float uMask;\nuniform vec3 uLeafTint;\nuniform float uLeafShMin, uLeafSky, uLeafTr;\nvarying float vThin;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec3 uSunDir;\nuniform vec3 uSunCol;\nuniform float uMask;\nuniform vec3 uLeafTint;\nuniform float uLeafShMin, uLeafSky, uLeafTr;\nvarying float vThin;\n' + CLEAR_VIEW_GLSL + sh.fragmentShader
       .replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= uLeafTint;')
       .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
         .replace('vDirectionalShadowCoord[ i ] ) : 1.0;', 'vDirectionalShadowCoord[ i ] ) * ( 1.0 - uLeafShMin ) + uLeafShMin : 1.0;'))
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (uMask > 0.5) gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);')
       .replace('#include <normal_fragment_begin>', 'float faceDirection = gl_FrontFacing ? 1.0 : -1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
-      .replace('#include <alphatest_fragment>', /* glsl */`if (vThin > 0.5) discard;
+      .replace('#include <alphatest_fragment>', /* glsl */`if (vThin > 0.5 || clearView()) discard;
 {
   // keep canopy density in the distance: compensate alpha lost by mip averaging
   vec2 tsz = vec2(textureSize(map, 0));
@@ -143,7 +173,7 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
     wxShader(sh, { porosity: '0.12', exposed: '1.0', vertical: '0.4', gain: '0.45', lampOffset: '0.5' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'leaf4';
+  m.customProgramCacheKey = () => 'leaf5';
   return m;
 }
 

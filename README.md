@@ -412,6 +412,11 @@ sitio. Lo que se corrigió al mirar la avinguda de l'Eramprunyà desde un móvil
   un albedo de 0,08 para todas: troncos negros en la sombra).
 - **Cada árbol distinto sin más llamadas de dibujo**: cada instancia deja fuera un 14 % de sus hojas (otras en cada
   árbol) y gira la textura de las hojas a su manera.
+- **Vista despejada para los juegos** (2026-12-21): `treeUniforms.uFocus` (x, y, z: lo que se mira, el jugador; w: un
+  radio) y `treeUniforms.uNearFade` (un radio alrededor de la cámara) aclaran con un tramado de 4×4 las hojas que
+  quedan entre la cámara y ese punto o pegadas a la cámara. La copa se abre sin saltos y su sombra sigue. En el visor
+  del mapa van a 0 (apagado); Gava Circuit los pone cada fotograma (1,5 y 2 m) y así la cámara que sigue al coche ya
+  no se mete en una copa. Las hojas lejanas salen del cálculo con una sola comparación.
 
 Coste, con `coste.mjs` en un RTX 3060 Ti a 1280×720 (dibujo + sombras, sin posproceso): los árboles pasan de 1,8 a
 2,1 ms en la vista del móvil y quedan igual o mejor en el pinar (3,2 → 3,3) y el monte (3,3 → 2,0); las mismas
