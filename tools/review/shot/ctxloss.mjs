@@ -9,7 +9,7 @@ import fs from 'fs';
 const [x, z, h, outDir] = process.argv.slice(2);
 fs.mkdirSync(outDir, { recursive: true });
 const W = 960, H = 600;
-const url = `http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&pr=1`;
+const url = `http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&pr=1${process.env.EXTRA || ""}`;   // EXTRA="&q=low": more URL parameters
 const browser = await puppeteer.launch({ protocolTimeout: 900000, executablePath: '/usr/bin/chromium', headless: 'new',
   args: ['--no-sandbox', ...GL_ARGS, `--window-size=${W},${H}`] });
 const page = await browser.newPage();

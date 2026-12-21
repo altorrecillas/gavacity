@@ -1,4 +1,5 @@
 // memory breakdown probe: node mem.mjs [x z heading] [extra url params]
+// PORT=8151: another server (default 8123)
 // Reports, after boot: V8 heap of the page and each worker (JS objects + ArrayBuffer backing stores),
 // CPU-side geometry bytes per scene group, bytes still held by the loaded packs, GPU texture estimate,
 // and resident memory of the renderer and GPU processes (what a phone's tab-kill limit looks at).
@@ -12,7 +13,7 @@ const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', he
   args: ['--no-sandbox', ...GL_ARGS, '--window-size=1920,1080', '--js-flags=--expose-gc'] });
 const page = await browser.newPage(); await page.setViewport({ width: 1920, height: 1080 });
 const t0 = Date.now();
-await page.goto(`http://127.0.0.1:8123/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&fov=70&pr=1${extra}`, { waitUntil: 'load', timeout: 180000 });
+await page.goto(`http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=${x},-2.5,${z},${-h * Math.PI / 180},0&fov=70&pr=1${extra}`, { waitUntil: 'load', timeout: 180000 });
 await page.waitForFunction('window.__ready === true', { timeout: 240000, polling: 500 });
 const bootS = (Date.now() - t0) / 1000;
 await page.evaluate(async () => { for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r)); if (window.gc) { gc(); gc(); } });

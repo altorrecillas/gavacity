@@ -99,7 +99,7 @@
   function startGL(inWorker) {
     const tier = touch || (navigator.hardwareConcurrency || 8) <= 4 ? 'low' : 'high';
     const init = { type: 'init', shots: shotData, w: innerWidth, h: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2), tier,
-      stats: params.has('glstats') };
+      stats: params.has('glstats'), maxFps: params.get('fps') ? +params.get('fps') || 0 : 60 };   // (?fps=: src/core/frameCap.js)
     let worker = null;
     const onMsg = (m) => {
       if (m.type === 'ready') { root.classList.add('gl'); root.dataset.bg = inWorker ? 'worker' : 'main'; setTimeout(begin, 250); }

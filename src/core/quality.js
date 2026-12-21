@@ -17,7 +17,16 @@ export const TIERS = {
 };
 
 // the live settings, read by the world modules when they are built
-export const Q = { tier: 'high', gpu: '', ...TIERS.high };
+export const Q = { tier: 'high', gpu: '', mobile: false, ...TIERS.high };
+
+// Phones and tablets share their memory between the processor and the graphics, and a tab that takes too much is
+// closed without warning (iOS reloads it, Android kills it): there the memory savings apply whatever the tier, and on
+// 'low' everywhere. ?lite=0 / ?lite=1 forces it (for comparisons).
+export function mobileLite() {
+  const f = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lite') : null;
+  if (f === '0' || f === '1') return f === '1';
+  return Q.mobile || Q.tier === 'low';
+}
 
 export function setTier(name) {
   Object.assign(Q, TIERS[name] || TIERS.high, { tier: TIERS[name] ? name : 'high' });
@@ -66,12 +75,13 @@ export function detectTier(params) {
   const info = gpuInfo();
   Q.gpu = info ? info.name : '';
   Q.maxTex = info ? info.maxTex : 4096;
+  const ua = navigator.userAgent;
+  const mobile = /android|iphone|ipad|ipod|mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua));
+  Q.mobile = mobile;                                    // (phones and tablets: memory savings whatever the tier, mobileLite)
   if (forced && TIERS[forced]) { Q.forced = true; return forced; }
   if (!info) return 'low';                             // no WebGL2: the game will not run well, if at all
   const g = info.name.toLowerCase();
   const known = /adreno|mali|immortalis|xclipse|powervr|apple|nvidia|geforce|rtx|gtx|radeon|intel|iris|uhd|arc/.test(g);
-  const ua = navigator.userAgent;
-  const mobile = /android|iphone|ipad|ipod|mobile/i.test(ua) || (navigator.maxTouchPoints > 1 && /macintosh/i.test(ua));
   const mem = navigator.deviceMemory || 8;              // Chromium on https only, rounded and capped at 8
   if (/swiftshader|llvmpipe|softpipe|basic render/.test(g)) return 'low';
   if (mobile) {

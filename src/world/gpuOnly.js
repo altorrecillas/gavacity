@@ -1,4 +1,5 @@
 import { Q } from '../core/quality.js';
+import { frameCap } from '../core/frameCap.js';
 
 // Drop the CPU copy of a geometry's vertex and index arrays once WebGL has uploaded them.
 // three.js keeps them by default: for the whole town that was ~680 MB of JS memory duplicating what the GPU holds.
@@ -40,7 +41,10 @@ function bytesOf(geo) {
   for (const a of Object.values(geo.attributes)) if (a.array) b += a.array.byteLength;
   return b;
 }
-function pump() {
+// (at the pace of the drawing: one batch per frame drawn, not per screen refresh: core/frameCap.js)
+const pumpCap = frameCap();
+function pump(now) {
+  if (!pumpCap(now)) { requestAnimationFrame(pump); return; }
   pumping = false;
   const [maxB, maxN] = BUDGET[Q.tier] || BUDGET.high;
   let b = 0, n = 0;

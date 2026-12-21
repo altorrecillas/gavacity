@@ -11,7 +11,7 @@ for (const v of ['antes', 'despues']) {
   const page = await browser.newPage();
   await page.setViewport({ width: +w, height: +h });
   const page_ = v === 'antes' ? 'tools/review/arboles/antes.html' : '';
-  await page.goto(`http://127.0.0.1:8151/${page_}?cam=${cam}&fov=70&q=${q}&pr=1`, { waitUntil: 'load', timeout: 180000 });
+  await page.goto(`http://127.0.0.1:8151/${page_}?cam=${cam}&fov=70&q=${q}&pr=1&fps=0`, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction('window.__ready === true', { timeout: 240000, polling: 1000 });
   res[v] = await page.evaluate(async (reps) => {
     const g = window.__game, gl = g.renderer.getContext(), px = new Uint8Array(4);

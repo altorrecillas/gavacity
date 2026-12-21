@@ -1,9 +1,10 @@
 // per-mesh-kind geometry breakdown: node memdetail.mjs  → bytes per attribute, vertex/index counts by mesh name prefix
+// PORT=8151: another server (default 8123) · EXTRA="&keepgeo&q=low": more URL parameters (keepgeo: GPU-only geometry keeps its arrays, so it can be counted)
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: 'new', args: ['--no-sandbox', ...GL_ARGS, '--window-size=1280,720'] });
 const page = await browser.newPage(); await page.setViewport({ width: 1280, height: 720 });
-await page.goto(`http://127.0.0.1:8123/index.html?cam=-1086,-2.5,-1330,0,0&fov=70&pr=1`, { waitUntil: 'load', timeout: 180000 });
+await page.goto(`http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=-1086,-2.5,-1330,0,0&fov=70&pr=1${process.env.EXTRA || ""}`, { waitUntil: 'load', timeout: 180000 });
 await page.waitForFunction('window.__ready === true', { timeout: 240000, polling: 500 });
 const r = await page.evaluate(() => {
   const g = window.__game; const by = {};

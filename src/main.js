@@ -1,6 +1,8 @@
 // GAVÁ CITY — entry point.
 import * as THREE from 'three';
 import { fetchGz, loadPack } from './core/gpack.js';
+import { textureLoaders } from './core/bigTexture.js';
+import { frameCap } from './core/frameCap.js';
 import { Terrain } from './world/terrain.js';
 import { AutoExposure } from './render/exposure.js';
 import { installGrade, parseGrade } from './render/grade.js';
@@ -54,20 +56,16 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 30000);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
-const texLoader = new THREE.TextureLoader();
-function loadTex(url, srgb = true) {
-  return new Promise((res, rej) => texLoader.load(url, (t) => {
-    t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true; res(t);
-  }, undefined, rej));
-}
+// (core/bigTexture.js: the big ground images decoded off the main thread, their decoded copy let go once uploaded, and
+// the ground photo at half size on phones)
+const { loadTex, loadBig } = textureLoaders(renderer);
 
 async function boot() {
   setLoad(0.02, 'Modelo del terreno · IGN MDT05 y LiDAR del ICGC', 'Relieve');
   const tmeta = await (await fetch('assets/map/terrain.json')).json();
   const [nearBuf, farBuf] = await Promise.all([fetchGz('assets/map/height_near.bin.gz'), fetchGz('assets/map/height_far.bin.gz')]);
   setLoad(0.12, 'Imagen aérea · ICGC', 'Ortofoto');
-  const [groundTex, farTex, splatTex] = await Promise.all([loadTex('assets/map/ground.webp'), loadTex('assets/map/far.webp'), loadTex('assets/map/splat.webp', false)]);
+  const [groundTex, farTex, splatTex] = await Promise.all([loadBig('assets/map/ground.webp', true, [92, 90, 80, 255], true), loadTex('assets/map/far.webp'), loadBig('assets/map/splat.webp', false, [0, 0, 0, 255], 'gpu')]);
   setLoad(0.2, 'Plantas y alturas · Catastro', 'Edificios');
   const [bpack, vpack, spack] = await Promise.all([loadPack('assets/map/buildings.bin.gz'), loadPack('assets/map/vectors.bin.gz'), loadPack('assets/map/sidewalks.bin.gz')]);
   setLoad(0.26, 'Árboles, coches aparcados y mobiliario', 'Calles');
@@ -213,7 +211,10 @@ async function boot() {
     const nb = buildings.rebuildLost(), ns = streets.rebuildLost();
     console.info('WebGL context restored: rebuilding', nb, 'building and', ns, 'street chunks');
   });
-  function frame() {
+  // at most 60 frames a second on 90/120/144 Hz screens (core/frameCap.js; ?fps=N, ?fps=0 lifts it)
+  const capFrame = frameCap();
+  function frame(now) {
+    if (!capFrame(now)) { requestAnimationFrame(frame); return; }
     clock.update();
     const rawDt = clock.getDelta(), dt = Math.min(rawDt, 0.1);
     if (governor && hidden) governor.update(rawDt * 1000, performance.now());

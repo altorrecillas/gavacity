@@ -279,10 +279,26 @@
     const raf_ = self.requestAnimationFrame ? (f) => self.requestAnimationFrame(f) : (f) => setTimeout(() => f(performance.now()), 16);
     const caf_ = self.cancelAnimationFrame ? (id) => self.cancelAnimationFrame(id) : clearTimeout;
     let slowFrames = 0, lastT = 0, statN = 0, statT = 0;
+    // at most opts.maxFps frames a second (60) on 90/120/144 Hz screens: the same gate as src/core/frameCap.js,
+    // copied here because this runs as a plain script
+    const capFrame = ((fps) => {
+      if (!(fps > 0)) return () => true;
+      const step = 1000 / fps, slack = Math.min(3, step * 0.2);
+      let last = -1, budget = 0;
+      return (ms) => {
+        const d = ms - last;
+        if (last < 0 || d < 0 || d > 1000) { last = ms; budget = 0; return true; }
+        last = ms; budget += d;
+        if (budget < step - slack) return false;
+        budget = Math.min(budget - step, step * 0.5);
+        return true;
+      };
+    })(opts.maxFps === undefined ? 60 : opts.maxFps);
 
     const frame = () => {
       if (stopped) return;
       raf = raf_(frame);
+      if (!capFrame(performance.now())) return;
       const t = now() - t0;
       // adaptive: if the GPU struggles (a weak laptop, a phone), draw fewer pixels
       if (lastT && t - lastT > 0.034 && t > 2) { if (++slowFrames > 40 && Q.px > 0.35e6) { Q.px *= 0.7; resize(opts); slowFrames = 0; } }

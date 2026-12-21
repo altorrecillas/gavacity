@@ -1,12 +1,13 @@
 // streaming stress test: fly a straight line at speed (m/s) for T seconds, report frame-time percentiles,
 // chunk counts and how far behind the street streaming fell. usage: node flight.mjs [speed=80] [T=15] [alt=3]
+// PORT=8151: another server (default 8123) · EXTRA="&q=low": more URL parameters
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 const [speed = '80', T = '15', alt = '3'] = process.argv.slice(2);
 const browser = await puppeteer.launch({ executablePath: '/usr/bin/chromium', headless: 'new', args: ['--no-sandbox', ...GL_ARGS, '--window-size=1280,720', '--disable-gpu-vsync', '--disable-frame-rate-limit'] });
 const page = await browser.newPage(); await page.setViewport({ width: 1280, height: 720 });
 const errs = []; page.on('pageerror', (e) => errs.push(e.message));
-await page.goto('http://127.0.0.1:8123/index.html?cam=-2200,-2.5,-2600,-0.6,0&fov=70&pr=1', { waitUntil: 'load', timeout: 180000 });
+await page.goto(`http://127.0.0.1:${process.env.PORT || 8123}/index.html?cam=-2200,-2.5,-2600,-0.6,0&fov=70&pr=1&fps=0${process.env.EXTRA || ''}`, { waitUntil: 'load', timeout: 180000 });
 await page.waitForFunction('window.__ready === true', { timeout: 240000, polling: 500 });
 const r = await page.evaluate(async (speed, T, alt) => {
   const g = window.__game, dir = [0.55, 0.835];

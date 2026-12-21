@@ -120,7 +120,9 @@ export class Cars {
           const geo = mergeGeometries(geos, false);
           const m = new THREE.InstancedMesh(geo, mat, cap);
           m.instanceMatrix = im; m.instanceColor = ic;
-          m.count = 0; m.frustumCulled = false;
+          // (hidden while empty: three prepares and issues a draw for an instanced mesh even with no instances;
+          // userData.compilar: compile its shaders ahead anyway)
+          m.count = 0; m.frustumCulled = false; m.visible = false; m.userData.compilar = true;
           m.castShadow = lod < 2; m.receiveShadow = lod < 2;
           m.name = `car_${TYPES[t]}_${lod}`;
           this.group.add(m); parts.push(m);
@@ -166,14 +168,16 @@ export class Cars {
         const lod = d2 < L0 ? 0 : d2 < L1 ? 1 : 2;
         const e = this.meshes[D[o + 3] | 0][lod];
         if (e.n >= e.cap) continue;
-        e.im.array.set(this.mat.subarray(k * 16, k * 16 + 16), e.n * 16);
-        e.ic.array.set(this.col.subarray(k * 3, k * 3 + 3), e.n * 3);
+        // (copied value by value: a subarray per instance is an object for the garbage collector, every update)
+        const M = e.im.array, C = e.ic.array, src = this.mat, sc = this.col, mo = e.n * 16, ko = k * 16, co = e.n * 3, kc = k * 3;
+        for (let q = 0; q < 16; q++) M[mo + q] = src[ko + q];
+        C[co] = sc[kc]; C[co + 1] = sc[kc + 1]; C[co + 2] = sc[kc + 2];
         e.n++;
       }
     }
     let tot = 0;
     for (const row of this.meshes) for (const e of row) {
-      for (const m of e.parts) m.count = e.n;
+      for (const m of e.parts) { m.count = e.n; m.visible = e.n > 0; }
       if (e.n) {
         e.im.clearUpdateRanges(); e.im.addUpdateRange(0, e.n * 16); e.im.needsUpdate = true;
         e.ic.clearUpdateRanges(); e.ic.addUpdateRange(0, e.n * 3); e.ic.needsUpdate = true;

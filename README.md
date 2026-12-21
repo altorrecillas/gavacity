@@ -42,6 +42,44 @@ cuentan con ellas. La exposición automática (`src/render/exposure.js`) lee su 
 búfer de lectura y una valla, recogidos un fotograma o dos después): con `readPixels` normal la CPU esperaba a que la
 gráfica acabara el fotograma, uno de cada cuatro.
 
+**Móviles con poca memoria** (2026-12-20). En un teléfono la memoria del procesador y la de la gráfica son la misma, y
+una pestaña que se pasa se cierra sin aviso. Medido con `tools/review/shot/mem.mjs` en calidad low (Rambla, 1280×720):
+
+- **Árboles** (`src/world/trees.js`): ya no se precalcula nada por árbol salvo su altura del suelo. Su matriz, su color y
+  el factor del tronco salen del registro del paquete al dibujarlo (el giro, de una tabla de 1024 ángulos). Los búferes
+  de instancias empiezan pequeños y crecen con lo que hay a la vista, en vez de tener sitio para toda la especie (los
+  460.000 arbustos). Los búferes de JS bajan de 234 a 131 MB, la geometría de los árboles de 58 a 3,6 MB y el proceso
+  de la gráfica de 719 a 617 MB. Cada actualización tarda la mitad: sin la copia por `subarray`, que dejaba un objeto
+  por árbol para el recolector. Con el viento quieto se ven igual: la publicada contra la local da 9,7 de diferencia y
+  dos capturas locales seguidas, 10,6.
+- **Mallas vacías ocultas** (árboles, mobiliario y coches aparcados): three.js prepara y lanza una llamada de dibujo por
+  cada malla con instancias aunque no tenga ninguna. Eran un 30 % de las llamadas en low (130 de 445). Se ocultan
+  mientras están vacías y llevan `userData.compilar` para que el juego compile igual sus sombreadores de antemano.
+- **La foto del suelo a media resolución** (`src/core/bigTexture.js`, con `mobileLite()` de `quality.js`: móviles y
+  tabletas, y low en cualquier equipo; `?lite=0|1` lo fuerza): 2 m por píxel en vez de 1, y 19 MB de gráfica en vez de
+  75. El suelo cercano lo cubre la ortofoto de 10 cm desde medium. El mapa de mezcla de suelos también va a la mitad,
+  pero reducido en la propia gráfica (`halveOnGpu`): su canal alfa es un peso, y el navegador, al reducirlo, pasa por
+  alfa premultiplicado y estropea el color donde el alfa es bajo. Cada píxel es la media exacta de cuatro (comparado
+  con numpy: diferencia media <0,1, máxima 1), y tras perder el contexto se vuelve a dibujar. Las dos imágenes grandes
+  se descomprimen fuera del hilo principal y se suelta su copia en cuanto están en la gráfica, como ya hacía Gavá
+  Circuit. En low, la gráfica pasa de 553 a 437 MB.
+- **Como mucho 60 fotogramas por segundo** (`src/core/frameCap.js`, 2026-12-21), en cualquier pantalla. Los móviles
+  y monitores de 90, 120 o 144 Hz llaman a `requestAnimationFrame` así de a menudo, y dibujar en cada llamada calienta
+  el teléfono y gasta batería sin que se note más suavidad. El tiempo entre llamadas se va sumando y se dibuja cuando
+  se junta un fotograma entero (con 3 ms de margen para los saltos del reloj). Lo que sobra pasa al siguiente, con un
+  máximo de medio fotograma para que tras un tirón no recupere a ráfagas. Así 120 Hz dibuja uno de cada dos refrescos,
+  90 Hz dos de cada tres y 144 Hz alterna dos y tres, y una pantalla de 60 Hz no se salta ninguno. Sin dibujar, la
+  pantalla sigue enseñando el último fotograma. Lo usan el bucle del mapa, el reparto de subidas a la gráfica de
+  `gpuOnly.js` (un lote por fotograma dibujado, no por refresco) y la animación de la pantalla de carga
+  (`loadingGL.js` lleva su propia copia: es un script normal). `?fps=30` lo baja y `?fps=0` lo quita (las herramientas
+  que miden sin límite de fotogramas, `perf.mjs`, `flight.mjs` y `arboles/coste.mjs`, lo quitan).
+  `tools/review/shot/fpscap.mjs` lo comprueba con una pantalla de mentira (un `requestAnimationFrame` cambiado que
+  salta a 60, 90, 120 o 144 Hz). En low dibuja 59,8 a 60 Hz y 60,0 a 90, 120 y 144 Hz; con `?fps=30`, 30,2; sin tope,
+  125.
+- Pendiente: la geometría de los edificios (132 MB de gráfica: muros 87, tejados 45, `memdetail.mjs` con
+  `EXTRA="&keepgeo&q=low"`) se queda entera en todo el mapa. Bajarla pide un nivel de detalle lejano o guardar `fex` en
+  menos bytes, y lo segundo cambia las semillas de las fachadas.
+
 ## Colisiones
 
 Nada atraviesa las paredes: al andar (tecla G) o volar, la cámara se para en fachadas, muros, vallas, árboles, farolas,

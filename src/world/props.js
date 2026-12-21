@@ -146,7 +146,9 @@ export class Props {
         const add = (geo, m, shadow, name) => {
           const mesh = new THREE.InstancedMesh(geo, m, cap);
           mesh.instanceMatrix = im; mesh.instanceColor = ic;
-          mesh.count = 0; mesh.frustumCulled = false;
+          // (hidden while empty: three prepares and issues a draw for an instanced mesh even with no instances;
+          // userData.compilar: compile its shaders ahead anyway)
+          mesh.count = 0; mesh.frustumCulled = false; mesh.visible = false; mesh.userData.compilar = true;
           mesh.castShadow = shadow && lod === 0; mesh.receiveShadow = lod === 0;
           mesh.name = name;
           this.group.add(mesh); meshes.push(mesh);
@@ -215,15 +217,17 @@ export class Props {
         if (d2 > L[1]) continue;
         const e = this.meshes[t][d2 < L[0] ? 0 : 1];
         if (!e.meshes.length || e.n >= e.cap) continue;
-        e.im.array.set(this.mat.subarray(k * 16, k * 16 + 16), e.n * 16);
-        e.ic.array.set(this.col.subarray(k * 3, k * 3 + 3), e.n * 3);
+        // (copied value by value: a subarray per instance is an object for the garbage collector, every update)
+        const M = e.im.array, C = e.ic.array, src = this.mat, sc = this.col, mo = e.n * 16, ko = k * 16, co = e.n * 3, kc = k * 3;
+        for (let q = 0; q < 16; q++) M[mo + q] = src[ko + q];
+        C[co] = sc[kc]; C[co + 1] = sc[kc + 1]; C[co + 2] = sc[kc + 2];
         e.n++;
       }
     }
     let tot = 0;
     for (const row of this.meshes) for (const e of row) {
       if (!e.meshes.length) continue;
-      for (const m of e.meshes) m.count = e.n;
+      for (const m of e.meshes) { m.count = e.n; m.visible = e.n > 0; }
       if (e.n) {
         e.im.clearUpdateRanges(); e.im.addUpdateRange(0, e.n * 16); e.im.needsUpdate = true;
         e.ic.clearUpdateRanges(); e.ic.addUpdateRange(0, e.n * 3); e.ic.needsUpdate = true;

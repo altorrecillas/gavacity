@@ -56,6 +56,14 @@ function barkMaterial(t) {
 
 const LOD_D = [100, 380, 1600];
 const SHRUB_MAX = 450;   // bushes vanish early: tiny at distance and very numerous
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const ROT_N = 1024, ROT_COS = new Float32Array(ROT_N), ROT_SIN = new Float32Array(ROT_N);
+for (let i = 0; i < ROT_N; i++) { ROT_COS[i] = Math.cos(i / ROT_N * Math.PI * 2); ROT_SIN[i] = Math.sin(i / ROT_N * Math.PI * 2); }
+const instanceBuffers = (cap) => ({
+  im: new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage),
+  ic: new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage),
+  ish: new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage),
+});
 
 function leafMaterial(tex) {
   const m = new THREE.MeshStandardMaterial({
@@ -148,40 +156,19 @@ export class Trees {
     this.terrain = terrain;
     const st = this.meta.stride, N = this.data.length / st;
     this.N = N;
-    this.mat = new Float32Array(N * 16);
-    this.col = new Float32Array(N * 3);
-    this.shape = new Float32Array(N * 2);
+    // Memory (phones: 2026-12-20): nothing per tree is precomputed but its ground height. Its matrix, colour and trunk
+    // factor are worked out from the pack's record (x, z, r, h, species, seed) as it is drawn, and the instance buffers
+    // grow with what is in view instead of holding every tree of a species: 124 MB of JS memory and 59 MB of GPU
+    // buffers before, about a fifth of that now.
     this.y = new Float32Array(N);
     // the models, grown once (no GL needed): their proportions decide how each tree is fitted
     this.geo = SPECIES.map((_, sp) => [0, 1, 2].map((lod) => buildTree(sp, lod, 1)));
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    this.dims = this.geo.map((row) => row[0].dims);
     this.perSpecies = new Array(SPECIES.length).fill(0);
     for (let i = 0; i < N; i++) {
       const o = i * st;
-      const x = this.data[o], z = this.data[o + 1], r = this.data[o + 2], h = this.data[o + 3], sp = this.data[o + 4] | 0, seed = this.data[o + 5];
-      this.perSpecies[sp]++;
-      const y = terrain.heightAt(x, z);
-      this.y[i] = y;
-      const dm = this.geo[sp][0].dims;
-      // heights and crown radii are measured (ICGC LiDAR): the crown takes the measured radius, the trunk makes up
-      // the height. Models whose crown starts at the ground (cypress, shrubs) are scaled in height as before.
-      let k = 1, y0 = 0, sx, sy;
-      if (dm.y0 > 0.5) {
-        sx = sy = THREE.MathUtils.clamp(r / dm.rc, 0.22, 2.6);
-        const hh = h > 0 ? h : dm.h * sx;
-        k = THREE.MathUtils.clamp((hh / sx - (dm.h - dm.y0)) / dm.y0, 0.35, 3.5);
-        y0 = dm.y0;
-      } else {
-        sx = THREE.MathUtils.clamp(r / dm.rc, 0.3, 2.0);
-        sy = THREE.MathUtils.clamp((h > 0 ? h : dm.h) / dm.h, 0.3, 2.4);
-      }
-      this.shape[i * 2] = k; this.shape[i * 2 + 1] = y0;
-      q.setFromAxisAngle(up, seed * Math.PI * 2);
-      m4.compose(p.set(x, y, z), q, s.set(sx, sy, sx));
-      m4.toArray(this.mat, i * 16);
-      const v = 0.85 + 0.3 * ((seed * 7.31) % 1);
-      const hue = ((seed * 13.7) % 1) - 0.5;
-      this.col[i * 3] = v * (1 + hue * 0.12); this.col[i * 3 + 1] = v; this.col[i * 3 + 2] = v * (1 - hue * 0.12);
+      this.perSpecies[this.data[o + 4] | 0]++;
+      this.y[i] = terrain.heightAt(this.data[o], this.data[o + 1]);
     }
     this.group = new THREE.Group(); this.group.name = 'trees';
     this._frustum = new THREE.Frustum(); this._pm = new THREE.Matrix4(); this._box = new THREE.Box3();
@@ -200,23 +187,37 @@ export class Trees {
       const row = [];
       for (let lod = 0; lod < 3; lod++) {
         const g = this.geo[sp][lod];
-        const cap = Math.max(1, lod === 2 ? this.perSpecies[sp] : Math.min(this.perSpecies[sp], lod === 0 ? 3000 : 15000));
-        const im = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage);
-        const ic = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
-        const ish = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage);
+        // (room for what is in view, grown in update(); a LOD0 / LOD1 tier never needs more than 3000 / 15000)
+        const max = Math.max(1, lod === 2 ? this.perSpecies[sp] : Math.min(this.perSpecies[sp], lod === 0 ? 3000 : 15000));
+        const cap = Math.min(max, lod === 0 ? 256 : 1024);
+        const { im, ic, ish } = instanceBuffers(cap);
         const mk = (geo, mat, name, depthMat) => {
           if (!geo.index || geo.index.count === 0) return null;
           geo.setAttribute('aShape', ish);
           const m = new THREE.InstancedMesh(geo, mat, cap);
-          m.instanceMatrix = im; m.instanceColor = ic; m.count = 0;
+          // (hidden while empty: three prepares and issues a draw for an instanced mesh even with no instances;
+          // userData.compilar: compile its shaders ahead anyway)
+          m.instanceMatrix = im; m.instanceColor = ic; m.count = 0; m.visible = false; m.userData.compilar = true;
           m.frustumCulled = false; m.castShadow = lod < 2; m.receiveShadow = true; m.name = name;
           m.customDepthMaterial = depthMat;
           this.group.add(m); return m;
         };
-        row.push({ trunk: mk(g.trunk, barkMats[g.barkTex], `trunk_${SPECIES[sp]}_${lod}`, depthTrunk), crown: mk(g.crown, leafMats[g.leafTex], `crown_${SPECIES[sp]}_${lod}`, depthCrown), im, ic, ish, cap, n: 0 });
+        row.push({ trunk: mk(g.trunk, barkMats[g.barkTex], `trunk_${SPECIES[sp]}_${lod}`, depthTrunk), crown: mk(g.crown, leafMats[g.leafTex], `crown_${SPECIES[sp]}_${lod}`, depthCrown), im, ic, ish, cap, max, n: 0, want: 0 });
       }
       this.meshes.push(row);
     }
+  }
+
+  // new, bigger instance buffers for one species × LOD. The old ones are dropped from the GPU (InstancedMesh.dispose
+  // frees its instance matrix and colour; the geometries are disposed too, for their aShape, and upload again)
+  _grow(e, cap) {
+    const { im, ic, ish } = instanceBuffers(cap);
+    for (const m of [e.trunk, e.crown]) if (m) m.dispose();
+    for (const m of [e.trunk, e.crown]) if (m) {
+      m.geometry.dispose(); m.geometry.setAttribute('aShape', ish);
+      m.instanceMatrix = im; m.instanceColor = ic;
+    }
+    Object.assign(e, { im, ic, ish, cap });
   }
 
   update(camera, force = false) {
@@ -226,8 +227,8 @@ export class Trees {
     camera.updateMatrixWorld();
     this._pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._pm, camera.coordinateSystem, camera.reversedDepth);
-    for (const row of this.meshes) for (const e of row) e.n = 0;
-    const c = this.meta.chunk, st = this.meta.stride, D = this.data;
+    for (const row of this.meshes) for (const e of row) { e.n = 0; e.want = 0; }
+    const c = this.meta.chunk, st = this.meta.stride, D = this.data, Y = this.y, dims = this.dims;
     const ds = Q.ds, L0 = (LOD_D[0] * ds) ** 2, L1 = (LOD_D[1] * ds) ** 2, L2 = (LOD_D[2] * ds) ** 2, SH2 = (SHRUB_MAX * ds) ** 2;
     const reach = LOD_D[2] * ds + c.size;
     const i0 = Math.max(0, Math.floor((cp.x - reach - c.x0) / c.size)), i1 = Math.min(c.nx - 1, Math.floor((cp.x + reach - c.x0) / c.size));
@@ -246,24 +247,50 @@ export class Trees {
       const f = this.first[id];
       for (let k = f; k < f + n; k++) {
         const o = k * st;
-        const dx = D[o] - cp.x, dz = D[o + 1] - cp.z, dy = this.y[k] - cp.y;
+        const x = D[o], z = D[o + 1], y = Y[k];
+        const dx = x - cp.x, dz = z - cp.z, dy = y - cp.y;
         const d2 = dx * dx + dz * dz + dy * dy * 0.5;
         if (d2 > L2) continue;
         const spc = D[o + 4] | 0;
         if (spc === 7 && d2 > SH2) continue;
         const lod = d2 < L0 ? 0 : d2 < L1 ? 1 : 2;
         const e = this.meshes[spc][lod];
+        e.want++;
         if (e.n >= e.cap) continue;
-        e.im.array.set(this.mat.subarray(k * 16, k * 16 + 16), e.n * 16);
-        e.ic.array.set(this.col.subarray(k * 3, k * 3 + 3), e.n * 3);
-        e.ish.array[e.n * 2] = this.shape[k * 2]; e.ish.array[e.n * 2 + 1] = this.shape[k * 2 + 1];
+        // heights and crown radii are measured (ICGC LiDAR): the crown takes the measured radius, the trunk makes up
+        // the height. Models whose crown starts at the ground (cypress, shrubs) are scaled in height as before.
+        const r = D[o + 2], h = D[o + 3], seed = D[o + 5], dm = dims[spc];
+        let sx, sy, kk = 1, y0 = 0;
+        if (dm.y0 > 0.5) {
+          sx = sy = clamp(r / dm.rc, 0.22, 2.6);
+          const hh = h > 0 ? h : dm.h * sx;
+          kk = clamp((hh / sx - (dm.h - dm.y0)) / dm.y0, 0.35, 3.5);
+          y0 = dm.y0;
+        } else {
+          sx = clamp(r / dm.rc, 0.3, 2.0);
+          sy = clamp((h > 0 ? h : dm.h) / dm.h, 0.3, 2.4);
+        }
+        // turned about Y by the seed (the same matrix Matrix4.compose gives), from a table of 1024 angles
+        const a = ((seed * ROT_N) | 0) & (ROT_N - 1), cs = ROT_COS[a] * sx, sn = ROT_SIN[a] * sx;
+        const M = e.im.array, m = e.n * 16;
+        M[m] = cs; M[m + 1] = 0; M[m + 2] = -sn; M[m + 3] = 0;
+        M[m + 4] = 0; M[m + 5] = sy; M[m + 6] = 0; M[m + 7] = 0;
+        M[m + 8] = sn; M[m + 9] = 0; M[m + 10] = cs; M[m + 11] = 0;
+        M[m + 12] = x; M[m + 13] = y; M[m + 14] = z; M[m + 15] = 1;
+        const v = 0.85 + 0.3 * ((seed * 7.31) % 1), hue = ((seed * 13.7) % 1) - 0.5, C = e.ic.array, ci = e.n * 3;
+        C[ci] = v * (1 + hue * 0.12); C[ci + 1] = v; C[ci + 2] = v * (1 - hue * 0.12);
+        e.ish.array[e.n * 2] = kk; e.ish.array[e.n * 2 + 1] = y0;
         e.n++;
       }
     }
+    // more in view than there is room for: bigger buffers (half as much again to spare), and once more
+    let grew = false;
+    for (const row of this.meshes) for (const e of row) if (e.want > e.cap && e.cap < e.max) { this._grow(e, Math.min(e.max, Math.ceil(e.want * 1.5))); grew = true; }
+    if (grew) return this.update(camera, true);
     let tot = 0;
     for (const row of this.meshes) for (const e of row) {
-      if (e.trunk) e.trunk.count = e.n;
-      if (e.crown) e.crown.count = e.n;
+      if (e.trunk) { e.trunk.count = e.n; e.trunk.visible = e.n > 0; }
+      if (e.crown) { e.crown.count = e.n; e.crown.visible = e.n > 0; }
       if (e.n) {
         e.im.clearUpdateRanges(); e.im.addUpdateRange(0, e.n * 16); e.im.needsUpdate = true;
         e.ic.clearUpdateRanges(); e.ic.addUpdateRange(0, e.n * 3); e.ic.needsUpdate = true;
