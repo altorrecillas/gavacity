@@ -120,9 +120,22 @@ export function detectTier(params) {
 // 30 fps always is). restart() (a new scene: the game entering a race) lets it move quickly again. relaxed (menus,
 // title screens: a steady picture matters more there than a sharp one) never steps up and steps down only below
 // ~25 fps, two windows in a row (one with a screen change in it is not a slow device).
+// memoria (optional, a localStorage key): the level settled in play (three trials judged, not relaxed) is kept there
+// with the cap it was found under, and restart() goes straight to it (one resize, best done behind a loading screen)
+// and stays calm. Without it every session probed its way to the same level again at the start of the first race:
+// on a phone, two to six resizes, each a visible hitch. holdForScene (games): once settled, the level holds until the
+// next restart() instead of 20 s, still stepping down if the frame gets 30% slower; with a frame that does not depend
+// on the pixel count (a phone held back by its CPU) every probe was a pair of resizes that bought nothing: so while
+// held, a down-step needs three slow windows in a row (4.5 s; a CPU-bound frame swings 30% on its own), and one that
+// does not help is not tried again in that scene. It also settles as soon as the answer is known, not only after
+// three trials: twice lower did not help, the floor was reached, or a step up was slower (a phone held back by its
+// CPU, already at the cap, never got to three: it went on probing and never kept a level). Back from memoria, the
+// frame time kept with it is the floor of the reference (a game's intro is lighter than its race: measured against
+// the intro alone, the race looked 30% slower and was probed again).
+// restart() also undoes a trial still being judged: it was measured in the old scene (or behind a loading screen).
 export class ResolutionGovernor {
-  constructor(renderer, { cap, min, targetFps = 50 }) {
-    this.r = renderer; this.cap = cap; this.min = min;
+  constructor(renderer, { cap, min, targetFps = 50, memoria = null, holdForScene = false }) {
+    this.r = renderer; this.cap = cap; this.min = min; this.memoria = memoria; this.holdForScene = holdForScene;
     this.slowMs = 1000 / targetFps; this.fastMs = 1000 / 58;
     this.pr = renderer.getPixelRatio();
     this.acc = 0; this.n = 0; this.good = 0;
@@ -131,9 +144,29 @@ export class ResolutionGovernor {
     this.pixelFree = false;         // last trial showed the frame time does not depend on the pixel count
     this.freeMs = 0;                //   ... at this frame time
     this.judged = 0; this.calmUntil = 0; this.settledMs = 0;
-    this.relaxed = false; this.slowRun = 0;
+    this.relaxed = false; this.slowRun = 0; this.missed = 0; this.memMs = 0; this.heavyRun = 0;
   }
-  restart() { this.judged = 0; this.calmUntil = 0; this.settledMs = 0; this.acc = 0; this.n = 0; this.good = 0; }
+  restart(nowMs = performance.now()) {
+    if (this.trial) { const from = this.trial.from; this.trial = null; if (Math.abs(from - this.pr) > 0.01) this.set(from); }
+    this.judged = 0; this.calmUntil = 0; this.settledMs = 0; this.acc = 0; this.n = 0; this.good = 0; this.slowRun = 0; this.missed = 0;
+    this.memMs = 0; this.heavyRun = 0;
+    if (this.holdForScene) { this.noDownUntil = 0; this.downWait = 30000; this.pixelFree = false; this.freeMs = 0; }
+    const m = this._remembered();
+    if (!m) return;
+    if (!this.holdForScene) { this.pixelFree = !!m.free; this.freeMs = m.ms || 0; }
+    const pr = Math.min(this.cap, Math.max(this.min, m.pr));
+    if (Math.abs(pr - this.pr) > 0.01) this.set(pr);
+    this.judged = 3; this.calmUntil = this._calm(nowMs); this.memMs = m.ms || 0;
+  }
+  _calm(nowMs) { return this.holdForScene ? Infinity : nowMs + 20000; }
+  _remembered() {
+    if (!this.memoria) return null;
+    try { const m = JSON.parse(localStorage.getItem(this.memoria) || 'null'); return m && m.pr > 0 && Math.abs(m.cap - this.cap) < 0.01 ? m : null; } catch (_) { return null; }
+  }
+  _remember(ms) {
+    if (!this.memoria || this.relaxed) return;
+    try { localStorage.setItem(this.memoria, JSON.stringify({ pr: +this.pr.toFixed(3), cap: +this.cap.toFixed(3), free: this.pixelFree, ms: +ms.toFixed(1) })); } catch (_) { /* full or blocked */ }
+  }
   set(pr) {
     this.pr = pr;
     this.r.setPixelRatio(pr); this.r.setSize(innerWidth, innerHeight);
@@ -152,28 +185,39 @@ export class ResolutionGovernor {
     const t = this.trial;
     if (t) {
       if (t.skip-- > 0) return;                         // the window right after a resize carries its hitches
-      this.trial = null;
-      if (++this.judged >= 3) { this.calmUntil = nowMs + 20000; this.settledMs = 0; }
+      this.trial = null; this.memMs = 0;
+      this.judged++;
+      let known = false, undone = false;                // (holdForScene) the level is known before a third trial
       if (t.down) {
         if (avg > t.base * 0.93) {
+          known = ++this.missed >= 2; undone = true;
           this.set(t.from); this.pixelFree = true; this.freeMs = t.base;
-          this.noDownUntil = nowMs + this.downWait; this.downWait = Math.min(240000, this.downWait * 2);
-        } else { this.pixelFree = false; this.downWait = 30000; }
+          this.noDownUntil = this.holdForScene && (known || this.judged >= 3) ? Infinity : nowMs + this.downWait; this.downWait = Math.min(240000, this.downWait * 2);
+        } else { this.pixelFree = false; this.downWait = 30000; this.missed = 0; known = this.pr <= this.min + 0.01; }
       } else if (avg > t.base * 1.06 && avg > this.fastMs) {
-        this.set(t.from); this.pixelFree = false;
+        this.set(t.from); this.pixelFree = false; known = true; undone = true;
         this.noUpUntil = nowMs + this.upWait; this.upWait = Math.min(240000, this.upWait * 2);
-      } else this.upWait = 30000;
+      } else { this.upWait = 30000; known = this.pr >= this.cap - 0.01; }
+      if (known && this.holdForScene) this.judged = Math.max(this.judged, 3);
+      if (this.judged >= 3) {
+        this.calmUntil = this._calm(nowMs); this.settledMs = 0;
+        this._remember(undone ? t.base : avg);          // (the frame time at the level kept)
+      }
       return;
     }
 
-    if (this.pixelFree && avg > this.freeMs * 1.15) {   // the scene got heavier since: the old answer is stale
+    const held = this.holdForScene && nowMs < this.calmUntil;
+    if (this.pixelFree && avg > this.freeMs * 1.15 && !held) {   // the scene got heavier since: the old answer is stale
       this.pixelFree = false; this.noDownUntil = 0; this.downWait = 30000;
     }
     const slowMs = this.relaxed ? Math.max(this.slowMs, 40) : this.slowMs;
     this.slowRun = avg > slowMs ? this.slowRun + 1 : 0;
     if (nowMs < this.calmUntil) {                       // settled: the first window after the last trial is the reference
-      if (!this.settledMs) { this.settledMs = avg; return; }
-      if (!(avg > Math.max(slowMs, this.settledMs * 1.3) && this.pr > this.min + 0.01 && nowMs > this.noDownUntil)) return;
+      if (!this.settledMs) { this.settledMs = Math.max(avg, this.memMs); this.heavyRun = 0; return; }
+      const heavy = avg > Math.max(slowMs, this.settledMs * 1.3);
+      this.heavyRun = heavy ? this.heavyRun + 1 : 0;
+      if (!(heavy && this.pr > this.min + 0.01 && nowMs > this.noDownUntil)) return;
+      if (held && this.heavyRun < 3) return;
     }
     if (this.relaxed && this.slowRun < 2) return;
     if (avg > slowMs && this.pr > this.min + 0.01 && nowMs > this.noDownUntil) {

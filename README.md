@@ -31,7 +31,18 @@ dibuja a 1677×775 en vez de 844×390 y un monitor de 1080p sigue exactamente ig
 cambia de tamaño o el dispositivo se gira. Cada escalón es un tirón en un móvil (rehace el lienzo y los búferes del
 posproceso): tras tres pruebas se asienta 20 s y en ese tiempo solo baja si los fotogramas van un 30 % más lentos que
 al asentarse; `restart()` lo deja buscar de nuevo (otra escena) y `relaxed = true` (menús de un juego hecho sobre el
-mapa) no sube nunca y solo baja por debajo de unos 25 fps.
+mapa) no sube nunca y solo baja por debajo de unos 25 fps. Para los juegos (2026-12-21), dos opciones:
+`memoria` (una clave de localStorage) guarda el nivel al que se asentó jugando, con su tiempo de fotograma, y
+`restart()` va directo a él (mejor con la pantalla de carga delante) y se queda quieto: cada sesión ya no busca su
+nivel a base de escalones. `holdForScene` deja el nivel asentado hasta el siguiente `restart()` en vez de 20 s; se
+asienta en cuanto sabe la respuesta (dos bajadas que no aceleran, el mínimo o una subida que va más lenta: un móvil
+frenado por el procesador y ya en el tope no llegaba nunca a las tres pruebas y seguía probando), y asentado solo baja
+con tres ventanas seguidas (4,5 s) un 30 % más lentas que la referencia, que al volver de la memoria no es menos que el
+tiempo guardado (la presentación de una carrera es más ligera que la carrera), y no repite en esa escena una bajada
+que no sirvió. `restart()` además deshace la prueba que estuviera a medias, medida en la escena de antes. En Gava
+Circuit, con un móvil emulado (procesador ×4, media), cada carrera cambiaba de resolución de 3 a 7 veces a la vista;
+ahora solo la primera, mientras aprende, y las siguientes y al volver a abrir el juego, ninguna
+(`tools/test/resolucion.mjs` del juego).
 
 **Sin tirones al llegar el mapa.** Las manzanas y calles que construyen los workers no se enseñan todas el fotograma en
 que llegan: `uploadNextFrame(mesh, { spread: true })` (`src/world/gpuOnly.js`) las pone en cola y cada fotograma
