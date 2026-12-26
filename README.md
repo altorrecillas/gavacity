@@ -31,18 +31,28 @@ dibuja a 1677×775 en vez de 844×390 y un monitor de 1080p sigue exactamente ig
 cambia de tamaño o el dispositivo se gira. Cada escalón es un tirón en un móvil (rehace el lienzo y los búferes del
 posproceso): tras tres pruebas se asienta 20 s y en ese tiempo solo baja si los fotogramas van un 30 % más lentos que
 al asentarse; `restart()` lo deja buscar de nuevo (otra escena) y `relaxed = true` (menús de un juego hecho sobre el
-mapa) no sube nunca y solo baja por debajo de unos 25 fps. Para los juegos (2026-12-21), dos opciones:
-`memoria` (una clave de localStorage) guarda el nivel al que se asentó jugando, con su tiempo de fotograma, y
-`restart()` va directo a él (mejor con la pantalla de carga delante) y se queda quieto: cada sesión ya no busca su
-nivel a base de escalones. `holdForScene` deja el nivel asentado hasta el siguiente `restart()` en vez de 20 s; se
-asienta en cuanto sabe la respuesta (dos bajadas que no aceleran, el mínimo o una subida que va más lenta: un móvil
-frenado por el procesador y ya en el tope no llegaba nunca a las tres pruebas y seguía probando), y asentado solo baja
-con tres ventanas seguidas (4,5 s) un 30 % más lentas que la referencia, que al volver de la memoria no es menos que el
-tiempo guardado (la presentación de una carrera es más ligera que la carrera), y no repite en esa escena una bajada
-que no sirvió. `restart()` además deshace la prueba que estuviera a medias, medida en la escena de antes. En Gava
-Circuit, con un móvil emulado (procesador ×4, media), cada carrera cambiaba de resolución de 3 a 7 veces a la vista;
-ahora solo la primera, mientras aprende, y las siguientes y al volver a abrir el juego, ninguna
-(`tools/test/resolucion.mjs` del juego).
+mapa) no sube nunca y solo baja por debajo de unos 25 fps. `restart()` además deshace la prueba que estuviera a medias,
+medida en la escena de antes.
+
+**Resolución dinámica para juegos** (`SceneGovernor`, `src/core/sceneGovernor.js`, 2026-12-26). Un juego va por escenas
+(una carrera cada una, con su pantalla de carga delante) y lo que dicen unos segundos engaña: la salida con todos los
+coches juntos, otro programa que ocupa la gráfica un rato, el ahorro de batería a 30 fps. Por eso el nivel se decide
+entre una escena y la siguiente, en `restart()` (mejor con la pantalla de carga delante, donde no se ve), con lo que ha
+tardado de media el fotograma en toda la anterior pasados los primeros 18 s, y se guarda en localStorage (`memoria`):
+
+- A menos de 50 fps, un escalón menos; si no ha ido un 7 % más rápida, no eran los píxeles: vuelve atrás.
+- A unos 55 fps o más, o si los píxeles dan igual, un escalón más; si no lo aguanta, vuelve atrás. En una pantalla de más
+  de 60 Hz el tiempo del fotograma demuestra lo que sobra y va directo a ese nivel.
+- Lo que falla se deja en paz: 10 minutos la primera vez y seis veces más cada vez que vuelve a fallar, hasta 7 días.
+- Dentro de la escena el nivel no se toca, salvo la primera de todas (busca su nivel, solo hacia abajo), una urgencia
+  (4,5 s seguidos por debajo de 45 fps y un 30 % más lento que de costumbre) o una gráfica rápida que queda libre.
+
+El nivel es una fracción del tope, así que lo sigue cuando este cambia un poco (la barra del navegador), y es de cada
+calidad. Sustituye a las opciones `memoria` y `holdForScene` de `ResolutionGovernor` (2026-12-21), que buscaban el nivel
+en plena carrera y solo lo bajaban: una carrera con la gráfica ocupada dejaba el juego borroso para siempre, y una a 30 fps
+por el ahorro de batería podía dejarlo a tope y lento. Con 200 móviles simulados al azar: 0,08 cambios a la vista por carrera
+(antes 0,57), con los mismos fps y una nitidez parecida. `tools/test/resolucion_logica.mjs` del juego lo comprueba sin
+navegador en 2 segundos, y `resolucion.mjs` y `resolucion_ocupada.mjs`, en el juego de verdad.
 
 **Sin tirones al llegar el mapa.** Las manzanas y calles que construyen los workers no se enseñan todas el fotograma en
 que llegan: `uploadNextFrame(mesh, { spread: true })` (`src/world/gpuOnly.js`) las pone en cola y cada fotograma
