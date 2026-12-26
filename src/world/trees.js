@@ -151,15 +151,17 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
         .replace('vDirectionalShadowCoord[ i ] ) : 1.0;', 'vDirectionalShadowCoord[ i ] ) * ( 1.0 - uLeafShMin ) + uLeafShMin : 1.0;'))
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (uMask > 0.5) gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);')
       .replace('#include <normal_fragment_begin>', 'float faceDirection = gl_FrontFacing ? 1.0 : -1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;')
-      .replace('#include <alphatest_fragment>', /* glsl */`if (vThin > 0.5 || clearView()) discard;
-{
+      .replace('#include <alphatest_fragment>', /* glsl */`{
   // keep canopy density in the distance: compensate alpha lost by mip averaging
   vec2 tsz = vec2(textureSize(map, 0));
   vec2 dx = dFdx(vMapUv * tsz), dy = dFdy(vMapUv * tsz);
   float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
   diffuseColor.a *= 1.0 + mip * 0.3;
 }
-#include <alphatest_fragment>`)
+#include <alphatest_fragment>
+// (after the derivatives of the map and of its alpha: next to a discarded pixel they are garbage on some GPUs; three's
+// own one of the normal, for the roughness, still comes later)
+if (vThin > 0.5 || clearView()) discard;`)
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  iblIrradiance *= uLeafSky;')
       // leaves are matte: no white grazing sheen on cards seen at an angle
       .replace('#include <aomap_fragment>', 'reflectedLight.directSpecular *= 0.25;\nreflectedLight.indirectSpecular *= 0.2;\n#include <aomap_fragment>')
@@ -173,7 +175,7 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
     wxShader(sh, { porosity: '0.12', exposed: '1.0', vertical: '0.4', gain: '0.45', lampOffset: '0.5' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'leaf5';
+  m.customProgramCacheKey = () => 'leaf6';
   return m;
 }
 

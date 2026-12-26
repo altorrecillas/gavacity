@@ -535,7 +535,9 @@ const FACADE_MAP_F = /* glsl */`
     if ((code == 1 || code == 7 || code == 22) && hasOpen && inWin < 0.5 && inFrame < 0.5 && ledge < 0.5 && !party && !revealHit) {
       float dn = -wc.y - 0.06;
       if (dn > 0.0 && dn < 1.8) {
-        float ends = max(exp(-pow((wc.x + 0.06) / 0.1, 2.0)), exp(-pow((wc.x - ww - 0.06) / 0.1, 2.0)));
+        // (squared by hand: pow() of a negative number is undefined in GLSL, and some GPUs give NaN)
+        float e0 = (wc.x + 0.06) / 0.1, e1 = (wc.x - ww - 0.06) / 0.1;
+        float ends = max(exp(-e0 * e0), exp(-e1 * e1));
         float sheet = smoothstep(-0.12, 0.0, wc.x) * smoothstep(-0.12, 0.0, ww - wc.x);
         float runs = mix(0.5, vnoise(vec2(u * 11.0, v * 0.6) + seed * 13.0 + floorIdx * 3.1), detailAA);   // no shimmer far away
         float age = 0.45 + 0.55 * hash11(seed * 53.0 + 0.7);

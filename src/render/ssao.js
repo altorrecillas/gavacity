@@ -12,6 +12,7 @@
 // material.
 import * as THREE from 'three';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import './pixelSano.js';            // (no invalid or overflowing pixels from any material)
 
 export const ssaoUniforms = {
   uSSAO: { value: null },

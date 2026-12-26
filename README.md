@@ -63,6 +63,14 @@ cuentan con ellas. La exposición automática (`src/render/exposure.js`) lee su 
 búfer de lectura y una valla, recogidos un fotograma o dos después): con `readPixels` normal la CPU esperaba a que la
 gráfica acabara el fotograma, uno de cada cuatro.
 
+**Píxeles sanos** (2026-12-26). Para los juegos que dibujan en un búfer de media precisión antes de pasarlo a la pantalla:
+`src/render/pixelSano.js` (lo carga `ssao.js`) hace que ningún material de three escriba un píxel que no sea un número o
+que pase de 16000, porque uno solo se contagia con el resplandor, el desenfoque o un reflejo que se alimenta de sí mismo
+(en Gava Circuit dejó todos los coches en negro). `src/render/mezcla.js` da `ADITIVO`, la mezcla aditiva que no toca el
+alfa: los halos de farola sumaban el suyo y el juego los tomaba por suelo mojado. En los sombreadores propios, nada de
+`pow()` de un número negativo (en GLSL no está definido y en algunas gráficas no da un número): al cuadrado, a mano. El
+mapa se ve igual: siete vistas comparadas antes y después difieren lo mismo que dos capturas seguidas.
+
 **Móviles con poca memoria** (2026-12-20). En un teléfono la memoria del procesador y la de la gráfica son la misma, y
 una pestaña que se pasa se cierra sin aviso. Medido con `tools/review/shot/mem.mjs` en calidad low (Rambla, 1280×720):
 

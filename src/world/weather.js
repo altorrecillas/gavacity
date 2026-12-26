@@ -22,6 +22,7 @@
 // hook, as real lights with their beam pattern (sharp cut-off above the horizon, wider than tall).
 import * as THREE from 'three';
 import { Q } from '../core/quality.js';
+import { ADITIVO } from '../render/mezcla.js';
 import { weatherUniforms, WX_NL, wxShader } from './weatherShader.js';
 import { facadeUniforms } from './buildingMaterials.js';
 export { weatherUniforms, WX_NL, wxShader };
@@ -395,14 +396,14 @@ export class Weather {
 
     // glowing heads
     this.haloMat = new THREE.ShaderMaterial({ vertexShader: HALO_VERT, fragmentShader: HALO_FRAG, depthWrite: false, transparent: true,
-      blending: THREE.AdditiveBlending, uniforms: { uPx: { value: 0.001 }, uGain: { value: 0 }, uFog: { value: 0 } }, fog: false });
+      ...ADITIVO, uniforms: { uPx: { value: 0.001 }, uGain: { value: 0 }, uFog: { value: 0 } }, fog: false });
     this.halos = new THREE.Mesh(quadWith({ aA, aB, aC }, lamps.length), this.haloMat);
     this.halos.frustumCulled = false; this.halos.renderOrder = 6; this.halos.visible = false; this.halos.name = 'lampHalos';
     this.group.add(this.halos);
     // reflections on the wet road: the lamps' and the game's own (setGlints)
     const glintU = () => ({ uWxH: U.uWxH, uWxHInfo: U.uWxHInfo, uGain: { value: 0 }, uT: U.uWxT, uPx: this.haloMat.uniforms.uPx });
     this.glintMat = new THREE.ShaderMaterial({ vertexShader: GLINT_VERT, fragmentShader: GLINT_FRAG, depthWrite: false, transparent: true,
-      blending: THREE.AdditiveBlending, uniforms: glintU(), fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+      ...ADITIVO, uniforms: glintU(), fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     this.glints = new THREE.Mesh(quadWith({ aA, aB, aC }, lamps.length), this.glintMat);
     this.glints.frustumCulled = false; this.glints.renderOrder = 5; this.glints.visible = false; this.glints.name = 'lampGlints';
     this.group.add(this.glints);
@@ -443,7 +444,7 @@ export class Weather {
     // lightning bolt
     const boltGeo = new THREE.PlaneGeometry(1, 1); boltGeo.translate(0, 0.5, 0);
     this.boltMat = new THREE.ShaderMaterial({ vertexShader: /* glsl */`varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: BOLT_FRAG, uniforms: { uFlash: { value: 0 }, uSeed: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+      fragmentShader: BOLT_FRAG, uniforms: { uFlash: { value: 0 }, uSeed: { value: 0 } }, transparent: true, depthWrite: false, ...ADITIVO, fog: false });
     this.bolt = new THREE.Mesh(boltGeo, this.boltMat);
     this.bolt.frustumCulled = false; this.bolt.visible = false; this.bolt.renderOrder = -900; this.bolt.name = 'bolt';
     this.group.add(this.bolt);
