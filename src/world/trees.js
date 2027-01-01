@@ -200,6 +200,7 @@ export class Trees {
     // grow with what is in view instead of holding every tree of a species: 124 MB of JS memory and 59 MB of GPU
     // buffers before, about a fifth of that now.
     this.y = new Float32Array(N);
+    this.hidden = new Uint8Array(N);      // taken away by a game (hide)
     // the models, grown once (no GL needed): their proportions decide how each tree is fitted
     this.geo = SPECIES.map((_, sp) => [0, 1, 2].map((lod) => buildTree(sp, lod, 1)));
     this.dims = this.geo.map((row) => row[0].dims);
@@ -261,6 +262,40 @@ export class Trees {
     Object.assign(e, { im, ic, ish, cap });
   }
 
+  // A game takes tree k away (a car broke it: the game draws it falling) or puts it back; seen in the next update().
+  hide(k, on = true) {
+    if (this.hidden[k] === (on ? 1 : 0)) return;
+    this.hidden[k] = on ? 1 : 0;
+    this._last.set(1e9, 0, 0);
+  }
+
+  // The instance of tree k (its matrix, colour and trunk stretch) written in slot `at` of M, C and S.
+  // Heights and crown radii are measured (ICGC LiDAR): the crown takes the measured radius, the trunk makes up the
+  // height. Models whose crown starts at the ground (cypress, shrubs) are scaled in height as before. update() does the
+  // same sums in its own loop (calling this from there made it a third slower): change both together.
+  put(k, M, C, S, at) {
+    const D = this.data, o = k * this.meta.stride, r = D[o + 2], h = D[o + 3], seed = D[o + 5], dm = this.dims[D[o + 4] | 0];
+    let sx, sy, kk = 1, y0 = 0;
+    if (dm.y0 > 0.5) {
+      sx = sy = clamp(r / dm.rc, 0.22, 2.6);
+      const hh = h > 0 ? h : dm.h * sx;
+      kk = clamp((hh / sx - (dm.h - dm.y0)) / dm.y0, 0.35, 3.5);
+      y0 = dm.y0;
+    } else {
+      sx = clamp(r / dm.rc, 0.3, 2.0);
+      sy = clamp((h > 0 ? h : dm.h) / dm.h, 0.3, 2.4);
+    }
+    // turned about Y by the seed (the same matrix Matrix4.compose gives), from a table of 1024 angles
+    const a = ((seed * ROT_N) | 0) & (ROT_N - 1), cs = ROT_COS[a] * sx, sn = ROT_SIN[a] * sx, m = at * 16;
+    M[m] = cs; M[m + 1] = 0; M[m + 2] = -sn; M[m + 3] = 0;
+    M[m + 4] = 0; M[m + 5] = sy; M[m + 6] = 0; M[m + 7] = 0;
+    M[m + 8] = sn; M[m + 9] = 0; M[m + 10] = cs; M[m + 11] = 0;
+    M[m + 12] = D[o]; M[m + 13] = this.y[k]; M[m + 14] = D[o + 1]; M[m + 15] = 1;
+    const v = 0.85 + 0.3 * ((seed * 7.31) % 1), hue = ((seed * 13.7) % 1) - 0.5, ci = at * 3;
+    C[ci] = v * (1 + hue * 0.12); C[ci + 1] = v; C[ci + 2] = v * (1 - hue * 0.12);
+    S[at * 2] = kk; S[at * 2 + 1] = y0;
+  }
+
   update(camera, force = false) {
     const cp = camera.position;
     const B = sunBox, moved = Math.abs(B.x - this._bx) > 4 || Math.abs(B.y - this._by) > 4 || this._bax.dot(B.ax) < 0.9999 || this._bay.dot(B.ay) < 0.9999;
@@ -272,7 +307,7 @@ export class Trees {
     this._pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._pm, camera.coordinateSystem, camera.reversedDepth);
     for (const row of this.meshes) for (const e of row) { e.n = 0; e.nc = 0; e.want = 0; }
-    const c = this.meta.chunk, st = this.meta.stride, D = this.data, Y = this.y, dims = this.dims;
+    const c = this.meta.chunk, st = this.meta.stride, D = this.data, Y = this.y, dims = this.dims, hid = this.hidden;
     const ds = Q.ds, L0 = (LOD_D[0] * ds) ** 2, L1 = (LOD_D[1] * ds) ** 2, L2 = (LOD_D[2] * ds) ** 2, SH2 = (SHRUB_MAX * ds) ** 2;
     const reach = LOD_D[2] * ds + c.size;
     const i0 = Math.max(0, Math.floor((cp.x - reach - c.x0) / c.size)), i1 = Math.min(c.nx - 1, Math.floor((cp.x + reach - c.x0) / c.size));
@@ -290,6 +325,7 @@ export class Trees {
       }
       const f = this.first[id];
       for (let k = f; k < f + n; k++) {
+        if (hid[k]) continue;
         const o = k * st;
         const x = D[o], z = D[o + 1], y = Y[k];
         const dx = x - cp.x, dz = z - cp.z, dy = y - cp.y;

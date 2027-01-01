@@ -28,11 +28,11 @@ export const SEG = { BUILDING: 0, WALL: 1, FENCE: 2, RAIL: 3, HEDGE: 4, BARRIER:
 export const CIR = { TREE: 0, POLE: 1, SMALL: 2 };                 // SMALL: bollards, bins, sign posts (a car may run them over)
 export const BOX = { CAR: 0, CONTAINER: 1, SHELTER: 2, SMALL: 3 }; // SMALL: benches
 const WALL_KIND = [SEG.WALL, SEG.WALL, SEG.WALL, SEG.FENCE, SEG.RAIL, SEG.RAIL, SEG.HEDGE, SEG.WALL];   // wall, tapia, retaining, fence, railing, guardrail, hedge, jersey
-const TRUNK = [0.26, 0.22, 0.30, 0.24, 0.24, 0.16, 0.22, 0, 0.28];    // per species; 0 = nothing that stops anyone (shrub)
+export const TRUNK = [0.26, 0.22, 0.30, 0.24, 0.24, 0.16, 0.22, 0, 0.28];    // per species; 0 = nothing that stops anyone (shrub)
 const CAR_W = [1.70, 1.79, 1.81, 1.84, 1.85];
 // furniture: [radius, height] for posts, [length, width, height] for boxes
-const POLE = { lamp_pole: [0.11, 8], lamp_rambla: [0.10, 5], tl_veh: [0.09, 3.4], tl_arm: [0.12, 6], bus_totem: [0.2, 2.6] };
-const SMALL = { bollard: [0.09, 0.9], bin: [0.24, 1.0], tl_ped: [0.07, 2.6], tl_box: [0.2, 1.3], sign: [0.05, 2.6], bus_pole: [0.05, 2.6], name_post: [0.05, 2.8] };
+export const POLE = { lamp_pole: [0.11, 8], lamp_rambla: [0.10, 5], tl_veh: [0.09, 3.4], tl_arm: [0.12, 6], bus_totem: [0.2, 2.6] };
+export const SMALL = { bollard: [0.09, 0.9], bin: [0.24, 1.0], tl_ped: [0.07, 2.6], tl_box: [0.2, 1.3], sign: [0.05, 2.6], bus_pole: [0.05, 2.6], name_post: [0.05, 2.8] };
 const PBOX = { container: [1.3, 1.05, 1.45, BOX.CONTAINER], bench: [1.7, 0.55, 0.8, BOX.SMALL] };
 const SHELTER = [4.2, 1.5, 2.6, BOX.SHELTER];
 

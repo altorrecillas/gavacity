@@ -162,6 +162,11 @@ Es parte del motor del mapa, para que todos los juegos hechos sobre él lo tenga
   `plan.prepare()` (cada fotograma: dibuja por pasos los trozos que faltan, sin parar la imagen) y `plan.draw(ctx, …)`
   en un lienzo 2D que ya lleva la escala y el giro que se quiera; `plan.streetAt(x, z, rumbo)` da la calle bajo un
   punto, `plan.areaAt()` el barrio y `plan.townOf(calle)` el municipio (Gavà, Viladecans o Castelldefels).
+- **Cosas que un juego puede quitar y volver a poner** (2027-01-01): `trees.hide(k, sí)` y `props.hide(k, sí)` dejan de
+  dibujar el árbol o el objeto número k de sus datos (o lo devuelven), y `weather.setLamp(k, encendida)` apaga o enciende
+  la farola que es el objeto k: su charco de luz, su halo y su reflejo. `trees.put(k, M, C, S, sitio)` da la matriz, el
+  color y el estirado del tronco con los que se dibuja un árbol. Con eso Gava Circuit rompe lo que un coche se lleva por
+  delante y lo dibuja cayendo; las colisiones no cambian (`omit` en `contacts()` y `sweep()` deja pasar árboles y postes).
 - `src/world/ground.js`: altura y tipo de suelo (calzada, acera, plataforma única, campo), con el bordillo de 14 cm;
   `roll()` da la altura para una rueda en marcha, con los pliegues del terreno (triángulos de 4 m) suavizados.
 - `src/world/crossings.js`: `openCrossings(muros, vectores)` abre las calles donde las cruza un puente. El mapa

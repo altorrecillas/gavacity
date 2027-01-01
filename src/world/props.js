@@ -87,6 +87,7 @@ export class Props {
     this.mat = new Float32Array(N * 16);
     this.col = new Float32Array(N * 3);
     this.y = new Float32Array(N);
+    this.hidden = new Uint8Array(N);      // taken away by a game (hide)
     this.perType = new Array(this.types.length).fill(0);
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     const up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
@@ -182,6 +183,14 @@ export class Props {
     this.ready = true;
   }
 
+  // A game takes prop k away (a car knocked it down: the game draws it falling) or puts it back; seen in the next
+  // update(). A street lamp's light is put out apart: weather.setLamp(k, false).
+  hide(k, on = true) {
+    if (this.hidden[k] === (on ? 1 : 0)) return;
+    this.hidden[k] = on ? 1 : 0;
+    this._last.set(1e9, 0, 0);
+  }
+
   update(camera, force = false) {
     propUniforms.uTime.value = performance.now() / 1000;
     if (!this.ready) return;
@@ -192,7 +201,7 @@ export class Props {
     this._pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._pm, camera.coordinateSystem, camera.reversedDepth);
     for (const row of this.meshes) for (const e of row) e.n = 0;
-    const c = this.meta.chunk, st = this.meta.stride, D = this.data;
+    const c = this.meta.chunk, st = this.meta.stride, D = this.data, hid = this.hidden;
     const reach = this.maxD + c.size;
     const i0 = Math.max(0, Math.floor((cp.x - reach - c.x0) / c.size)), i1 = Math.min(c.nx - 1, Math.floor((cp.x + reach - c.x0) / c.size));
     const j0 = Math.max(0, Math.floor((cp.z - reach - c.z0) / c.size)), j1 = Math.min(c.nz - 1, Math.floor((cp.z + reach - c.z0) / c.size));
@@ -209,6 +218,7 @@ export class Props {
       }
       const f = this.first[id];
       for (let k = f; k < f + n; k++) {
+        if (hid[k]) continue;
         const o = k * st;
         const t = D[o + 3] | 0;
         const dx = D[o] - cp.x, dz = D[o + 1] - cp.z, dy = this.y[k] - cp.y;

@@ -373,7 +373,8 @@ export class Weather {
       B.set([l.col[0] * l.k, l.col[1] * l.k, l.col[2] * l.k, l.R], i * 4);
       Cc.set([l.ax, l.az, l.stretch, l.size], i * 4);
     });
-    const aA = new THREE.InstancedBufferAttribute(A, 4), aB = new THREE.InstancedBufferAttribute(B, 4), aC = new THREE.InstancedBufferAttribute(Cc, 4);
+    this._lampProp = Int32Array.from(lamps, (l) => l.i); this._lampOut = new Map();      // (setLamp)
+    const aA = new THREE.InstancedBufferAttribute(A, 4), aB = this._lampB = new THREE.InstancedBufferAttribute(B, 4), aC = new THREE.InstancedBufferAttribute(Cc, 4);
     // the light map: width W m, N texels, recentred when the camera has moved W / 8
     this.mapW = this.low ? 320 : this.mid ? 420 : 520;
     this.mapN = this.low ? 256 : this.mid ? 384 : 512;
@@ -635,6 +636,20 @@ export class Weather {
     this.flash = f;
     weatherUniforms.uWxFlash.value = f;
     if (atmo && atmo.setFlash) atmo.setFlash(f);
+  }
+
+  // A street lamp (its index in the props) put out, or lit again: a car knocked its post down. Its pool of light, its
+  // glowing head and its reflection share one colour.
+  setLamp(k, on) {
+    const P = this._lampProp, out = this._lampOut, B = this._lampB.array;
+    if (on === !out.has(k)) return;
+    let a = 0, b = P.length - 1;                       // (in the order of the props)
+    while (a < b) { const m = (a + b) >> 1; if (P[m] < k) a = m + 1; else b = m; }
+    if (P[a] !== k) return;                            // not a lamp, or a dead one
+    const o = a * 4;
+    if (on) { B.set(out.get(k), o); out.delete(k); } else { out.set(k, B.slice(o, o + 3)); B.fill(0, o, o + 3); }
+    this._lampB.addUpdateRange(o, 4); this._lampB.needsUpdate = true;
+    this._mapDirty = true;
   }
 
   _lampMap(camera) {
