@@ -89,9 +89,11 @@ function tube(B, nodes, seg, col, vScale = 0.6, uFix = 0) {
         { r: col.r * ao, g: col.g * ao, b: col.b * ao });
     }
   }
+  // (counter-clockwise seen from outside. Until 2027-01-01 it was the other way round: what was drawn of a trunk was the
+  // inside of its far wall, lit as if the sun were behind it)
   for (let k = 0; k < rings - 1; k++) for (let j = 0; j < seg; j++) {
     const a = base + k * (seg + 1) + j, b = a + seg + 1;
-    B.i.push(a, b, a + 1, a + 1, b, b + 1);
+    B.i.push(a, a + 1, b, a + 1, b + 1, b);
   }
 }
 

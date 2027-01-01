@@ -483,13 +483,17 @@ sitio. Lo que se corrigió al mirar la avinguda de l'Eramprunyà desde un móvil
   quedan entre la cámara y ese punto o pegadas a la cámara. La copa se abre sin saltos y su sombra sigue. En el visor
   del mapa van a 0 (apagado); Gava Circuit los pone cada fotograma (1,5 y 2 m) y así la cámara que sigue al coche ya
   no se mete en una copa. Las hojas lejanas salen del cálculo con una sola comparación.
+- **Los troncos, del derecho** (2027-01-01): los triángulos de troncos y ramas estaban puestos al revés, así que de cada
+  tronco se veía la cara de dentro de la pared del fondo, con la luz del lado contrario. Ahora miran todos hacia fuera
+  (5.958 triángulos entre las nueve especies y sus tres detalles); mismas instancias, medidas y llamadas de dibujo.
 
 Coste, con `coste.mjs` en un RTX 3060 Ti a 1280×720 (dibujo + sombras, sin posproceso): los árboles pasan de 1,8 a
 2,1 ms en la vista del móvil y quedan igual o mejor en el pinar (3,2 → 3,3) y el monte (3,3 → 2,0); las mismas
 llamadas de dibujo y del orden del doble de triángulos (lo que más pesa son los cerca de 100 m, `LOD_D`).
 Herramientas, en `tools/review/arboles/`: `galeria.html` (las nueve especies con los materiales del juego, `?one=N`
 encuadra una, `?tex=1` enseña las texturas), `hoja_especies.sh <etiqueta>` (hoja de contactos de las nueve),
-`modelos.mjs [antes]` (triángulos y medidas de cada modelo), `antes.html` (el juego con los árboles de antes del
+`modelos.mjs [antes]` (triángulos y medidas de cada modelo), `caras.mjs [treeGen.js]`
+(que todos los triángulos de los troncos miren hacia fuera), `antes.html` (el juego con los árboles de antes del
 cambio, datos incluidos), `antes_despues.sh [vista…]` (antes | después desde los mismos sitios, con la referencia de
 Street View en `sv/`) y `coste.mjs <pose>` (lo que cuesta dibujarlos, antes y ahora). Fotos y capturas quedan fuera
 del repositorio.
