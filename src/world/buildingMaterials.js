@@ -1,6 +1,7 @@
 // Procedural facade + roof materials (MeshStandardMaterial extended via onBeforeCompile).
 // Facade attributes: uv = (metres along wall edge, metres above building ground ref),
-// fex = (edge length, floor height, style + 16*kind, floors + seed).
+// fex = (edge length, floor height, style + 16*kind, floors + seed), fcol = facade sheet (3 bytes).
+// Walls and roofs come packed (buildings.worker.js Pack, which has the formats): their vertex shaders unpack them first.
 import * as THREE from 'three';
 import { NOISE_GLSL } from '../render/glsl.js';
 import { STREET_REFL } from './streetRefl.js';
@@ -23,8 +24,18 @@ flat varying vec4 vFCol;
 varying vec3 vFWorld;
 varying vec3 vFNrmW;
 `;
-const FACADE_MAIN_V = /* glsl */`
+const FACADE_RAW_V = /* glsl */`
   vFUv = uv; vFEx = fex; vFCol = fcol;
+`;
+const FACADE_PACK_V = /* glsl */`
+  {
+    vec2 b = floor(fcol.ba * 255.0 + 0.5);
+    vFUv = uv / vec2(224.0, 300.0) - vec2(0.05, 40.0);
+    vFEx = vec4((fex.x + (b.y + 0.5) / 256.0) / 224.0, fex.y / 1500.0, b.x, uintBitsToFloat(uint(fex.z + 0.5) | (uint(fex.w + 0.5) << 16u)));
+    vFCol = vec4(fcol.rg, 0.0, 1.0);
+  }
+`;
+const FACADE_MAIN_V = /* glsl */`
   vFWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vFNrmW = normalize(mat3(modelMatrix) * objectNormal);
 `;
@@ -598,7 +609,7 @@ export function makeFacadeMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, facadeUniforms);
-    sh.vertexShader = FACADE_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FACADE_MAIN_V);
+    sh.vertexShader = FACADE_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FACADE_PACK_V + FACADE_MAIN_V);
     sh.fragmentShader = FACADE_PARS_F + sh.fragmentShader
       .replace('#include <map_fragment>', FACADE_MAP_F)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = facadeRough;')
@@ -610,7 +621,7 @@ export function makeFacadeMaterial() {
     wxShader(sh, { hAbove: 'vFUv.y', porosity: 'facadeRough > 0.3 ? 0.3 : 0.0', occlude: false, lampOffset: '0.8' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'facade15';
+  m.customProgramCacheKey = () => 'facade16';
   return m;
 }
 
@@ -744,7 +755,7 @@ export function makeBalconyMaterial(bars) {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, facadeUniforms);
-    sh.vertexShader = FACADE_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FACADE_MAIN_V);
+    sh.vertexShader = FACADE_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FACADE_RAW_V + FACADE_MAIN_V);
     sh.fragmentShader = FACADE_PARS_F + sh.fragmentShader
       .replace('#include <lights_physical_pars_fragment>', '#include <lights_physical_pars_fragment>\n' + AWN_LIGHT)
       .replace('#include <map_fragment>', BALC_MAP_F)
@@ -762,6 +773,11 @@ export function makeBalconyMaterial(bars) {
 const ROOF_PARS_V = /* glsl */`
 attribute vec4 fex;
 varying vec2 vRUv; flat varying vec4 vREx; varying vec3 vRWorld;
+`;
+const ROOF_MAIN_V = /* glsl */`
+  vRWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vREx = vec4(fex.rgb / 255.0, mod(fex.a, 16.0));
+  vRUv = fex.a > 15.5 ? vRWorld.xz : uv / 204.0 - 160.0;      // (flat roofs: the world's x, z)
 `;
 const ROOF_PARS_F = /* glsl */`
 varying vec2 vRUv; flat varying vec4 vREx; varying vec3 vRWorld;
@@ -806,7 +822,7 @@ const ROOF_MAP_F = /* glsl */`
 export function makeRoofMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0 });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = ROOF_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRUv = uv; vREx = fex; vRWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.vertexShader = ROOF_PARS_V + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + ROOF_MAIN_V);
     sh.fragmentShader = ROOF_PARS_F + sh.fragmentShader
       .replace('#include <map_fragment>', ROOF_MAP_F)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roofRough;')
@@ -814,6 +830,6 @@ export function makeRoofMaterial() {
     wxShader(sh, { porosity: 'roofMetal > 0.1 ? 0.05 : 0.35', exposed: '1.0' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'roof1';
+  m.customProgramCacheKey = () => 'roof2';
   return m;
 }

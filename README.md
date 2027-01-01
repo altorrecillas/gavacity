@@ -108,9 +108,41 @@ una pestaña que se pasa se cierra sin aviso. Medido con `tools/review/shot/mem.
   pantalla de mentira (un `requestAnimationFrame` cambiado que salta a 60, 90, 120 o 144 Hz) y el agente de usuario
   de un Android. En low, como móvil, dibuja 60,2 a 60 Hz, 59,2 a 90, 60,0 a 120 y 60,2 a 144 Hz, y con `?fps=30`
   30,2. Como ordenador a 120 Hz dibuja 120, y con `?fps=60` 60.
-- Pendiente: la geometría de los edificios (132 MB de gráfica: muros 87, tejados 45, `memdetail.mjs` con
-  `EXTRA="&keepgeo&q=low"`) se queda entera en todo el mapa. Bajarla pide un nivel de detalle lejano o guardar `fex` en
-  menos bytes, y lo segundo cambia las semillas de las fachadas.
+
+**Edificios en cuadros compactos** (2027-01-01). Muros y tejados eran dos mallas por manzana, 514 manzanas, y se llevaban
+la mayor parte de las llamadas de dibujo y 131 MB de la gráfica. Ahora todo el pueblo está siempre puesto en 102 cuadros
+de 4×4 manzanas (menos en el centro, donde hay más edificios), con una malla de muros y otra de tejados cada uno
+(`src/world/buildings.js`, `buildings.worker.js`). No hay versiones lejanas: es la misma geometría a cualquier distancia, así
+que nada cambia a la vista al acercarse. Los balcones y barandillas en 3D siguen yendo por manzana y solo cerca.
+
+- **Vértices de 28 y 20 bytes** en vez de 44. Las posiciones van en una rejilla de 1/56 m común a todo el pueblo. Las
+  esquinas que comparten varios edificios vienen del mapa con hasta 15 mm de diferencia, así que antes se juntan en un solo
+  punto (`weld()`): si no, entre dos casas pegadas se abre una rendija por la que se ve el cielo. Entre las dos cosas, una
+  pared se mueve como mucho 17 mm. La semilla de cada fachada viaja exacta, en dos mitades, porque con el
+  último bit cambiado salen otras ventanas.
+- **Lo que solo se ve desde arriba** (la azotea, la cara interior del pretil y su remate) va al final de cada malla,
+  ordenado por altura, y `update()` dibuja hasta donde pide la altura de la cámara. Los 50.012 muros que tapa entero el
+  edificio de al lado, o que el mapa trae repetidos, no se construyen.
+- **Esquinas cerradas**: las paredes de menos de 5 cm no se construían, y en 1.048 esquinas (fachadas curvas, escalones
+  entre casas pegadas) quedaba una ranura por la que se veía el fondo. Ahora se construyen todas.
+- **Sombras**: en la pasada del sol solo se dibujan los árboles y las teselas de terreno que pueden dejar sombra en su mapa
+  (`sunBox` de `src/world/sky.js`): por eso `terrain.update()` y `trees.update()` van detrás de `atmo.update()`, o el
+  primer fotograma tras un salto de cámara sale sin esas sombras. Aceras y bordillos van en una sola malla.
+- `buildings.readyAround(x, z, r)` dice si lo que hay a menos de r metros está construido y en la gráfica, balcones ya
+  pedidos incluidos (lo que espera un juego detrás de su pantalla de carga). `chunks` solo lleva ya los balcones;
+  cuántas manzanas están construidas lo dice `built`.
+
+| Media de las poses de `poses.json` | Llamadas | Triángulos | Búferes de la gráfica |
+|---|---|---|---|
+| alta, 1280×720 (17 poses) | 1021 → 407 | 7,45 → 6,90 M | 196 → 133 MB |
+| media, 1280×720 (4 poses) | 602 → 261 | 4,55 → 4,16 M | 193 → 130 MB |
+| baja, móvil 844×390 ×3 (17 poses) | 553 → 220 | 3,00 → 2,66 M | 175 → 112 MB |
+
+En alta, con las dos versiones a la vez y el procesador frenado ×4, dibujar un fotograma pasa de 83 a 40 ms. Las fotos de
+antes y después se diferencian en 0,49 de 255 de media (dos tandas de la misma versión, en 0,16): líneas de ventanas y
+ladrillos que caen en el píxel de al lado. Herramientas, en `tools/review/edificios/`: `mide.mjs <versión> <salida> [calidad]
+[poses]` cuenta llamadas, triángulos y búferes y saca las fotos, y `compara.py <antes> <después> [ruido]` las compara.
+`tools/review/shot/ctxloss.mjs` con `CARGA=1` pierde el contexto también a media carga.
 
 ## Colisiones
 

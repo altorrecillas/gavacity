@@ -23,7 +23,7 @@ const r = await page.evaluate(async (speed, T, alt) => {
     if (dts.length % 10 === 0) { samples++; const c = g.streets.sw.meta.chunk; for (let id = 0; id < c.nx * c.nz; id++) if (g.streets._dist(id, x, z) < 250 && !g.streets.chunks.has(id)) missing++; }
   }
   dts.sort((a, b) => a - b); const q = (p) => +dts[Math.floor(p * (dts.length - 1))].toFixed(1);
-  return { frames: dts.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), streetChunks: g.streets.chunks.size, buildingDetail: [...g.buildings.chunks.values()].filter((e) => e.detailBuilt).length,
+  return { frames: dts.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), streetChunks: g.streets.chunks.size, buildingDetail: g.buildings.chunks.size,
     maxStreetQueue: maxQ, missingNear250mPerSample: +(missing / Math.max(samples, 1)).toFixed(2), heapMB: Math.round(performance.memory.usedJSHeapSize / 1e6) };
 }, +speed, +T, +alt);
 console.log(JSON.stringify({ speed: +speed, ...r, errors: errs.slice(0, 3) }));

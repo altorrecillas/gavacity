@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { SPECIES, buildTree, makeLeafTextures, makeBarkTextures } from './treeGen.js';
 import { Q } from '../core/quality.js';
 import { wxShader } from './weatherShader.js';
+import { sunBox } from './sky.js';            // what the sun's shadow map covers
 
 export const treeUniforms = {
   uTime: { value: 0 },
@@ -65,6 +66,12 @@ const SHRUB_MAX = 450;   // bushes vanish early: tiny at distance and very numer
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const ROT_N = 1024, ROT_COS = new Float32Array(ROT_N), ROT_SIN = new Float32Array(ROT_N);
 for (let i = 0; i < ROT_N; i++) { ROT_COS[i] = Math.cos(i / ROT_N * Math.PI * 2); ROT_SIN[i] = Math.sin(i / ROT_N * Math.PI * 2); }
+// Shadow pass: the trees in view reach 380 m, the sun's shadow map 120-180 m around its focus. update() puts first the
+// instances that can leave a shadow in it (sky.js sunBox) and counts them (userData.casters): only those are drawn there.
+function castersOnly() { this.userData.all = this.count; this.count = Math.min(this.count, this.userData.casters); }
+function allAgain() { this.count = this.userData.all; }
+const CAST_MARGIN = 14;  // m: half a crown, and how far the focus moves before the next update()
+
 const instanceBuffers = (cap) => ({
   im: new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage),
   ic: new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage),
@@ -205,6 +212,7 @@ export class Trees {
     this.group = new THREE.Group(); this.group.name = 'trees';
     this._frustum = new THREE.Frustum(); this._pm = new THREE.Matrix4(); this._box = new THREE.Box3();
     this._last = new THREE.Vector3(1e9, 0, 0); this._lastQ = new THREE.Quaternion();
+    this._bx = this._by = 1e9; this._bax = new THREE.Vector3(); this._bay = new THREE.Vector3();   // the sunBox of the last update
   }
 
   build(renderer) {
@@ -232,6 +240,7 @@ export class Trees {
           m.instanceMatrix = im; m.instanceColor = ic; m.count = 0; m.visible = false; m.userData.compilar = true;
           m.frustumCulled = false; m.castShadow = lod < 2; m.receiveShadow = true; m.name = name;
           m.customDepthMaterial = depthMat;
+          if (lod < 2) { m.userData.casters = 0; m.onBeforeShadow = castersOnly; m.onAfterShadow = allAgain; }
           this.group.add(m); return m;
         };
         row.push({ trunk: mk(g.trunk, barkMats[g.barkTex], `trunk_${SPECIES[sp]}_${lod}`, depthTrunk), crown: mk(g.crown, leafMats[g.leafTex], `crown_${SPECIES[sp]}_${lod}`, depthCrown), im, ic, ish, cap, max, n: 0, want: 0 });
@@ -254,12 +263,15 @@ export class Trees {
 
   update(camera, force = false) {
     const cp = camera.position;
-    if (!force && cp.distanceToSquared(this._last) < 4 && camera.quaternion.angleTo(this._lastQ) < 0.03) return;
+    const B = sunBox, moved = Math.abs(B.x - this._bx) > 4 || Math.abs(B.y - this._by) > 4 || this._bax.dot(B.ax) < 0.9999 || this._bay.dot(B.ay) < 0.9999;
+    if (!force && !moved && cp.distanceToSquared(this._last) < 4 && camera.quaternion.angleTo(this._lastQ) < 0.03) return;
+    this._bx = B.x; this._by = B.y; this._bax.copy(B.ax); this._bay.copy(B.ay);
+    const br = B.r ? B.r + CAST_MARGIN : Infinity, axx = B.ax.x, axy = B.ax.y, axz = B.ax.z, ayx = B.ay.x, ayy = B.ay.y, ayz = B.ay.z;
     this._last.copy(cp); this._lastQ.copy(camera.quaternion);
     camera.updateMatrixWorld();
     this._pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._pm, camera.coordinateSystem, camera.reversedDepth);
-    for (const row of this.meshes) for (const e of row) { e.n = 0; e.want = 0; }
+    for (const row of this.meshes) for (const e of row) { e.n = 0; e.nc = 0; e.want = 0; }
     const c = this.meta.chunk, st = this.meta.stride, D = this.data, Y = this.y, dims = this.dims;
     const ds = Q.ds, L0 = (LOD_D[0] * ds) ** 2, L1 = (LOD_D[1] * ds) ** 2, L2 = (LOD_D[2] * ds) ** 2, SH2 = (SHRUB_MAX * ds) ** 2;
     const reach = LOD_D[2] * ds + c.size;
@@ -304,14 +316,27 @@ export class Trees {
         }
         // turned about Y by the seed (the same matrix Matrix4.compose gives), from a table of 1024 angles
         const a = ((seed * ROT_N) | 0) & (ROT_N - 1), cs = ROT_COS[a] * sx, sn = ROT_SIN[a] * sx;
-        const M = e.im.array, m = e.n * 16;
+        const M = e.im.array, C = e.ic.array, S = e.ish.array;
+        // a caster goes in front of the ones that are not: the first of those moves to the end
+        // (the middle of the tree against the box; its height counts, the light comes at an angle)
+        let at = e.n;
+        if (lod < 2) {
+          const my = y + (h > 0 ? h : 6) * 0.5, hb = br + my - y;
+          if (Math.abs(axx * x + axy * my + axz * z - B.x) < hb && Math.abs(ayx * x + ayy * my + ayz * z - B.y) < hb) {
+            at = e.nc++;
+            if (at !== e.n) {
+              M.copyWithin(e.n * 16, at * 16, at * 16 + 16); C.copyWithin(e.n * 3, at * 3, at * 3 + 3); S.copyWithin(e.n * 2, at * 2, at * 2 + 2);
+            }
+          }
+        }
+        const m = at * 16;
         M[m] = cs; M[m + 1] = 0; M[m + 2] = -sn; M[m + 3] = 0;
         M[m + 4] = 0; M[m + 5] = sy; M[m + 6] = 0; M[m + 7] = 0;
         M[m + 8] = sn; M[m + 9] = 0; M[m + 10] = cs; M[m + 11] = 0;
         M[m + 12] = x; M[m + 13] = y; M[m + 14] = z; M[m + 15] = 1;
-        const v = 0.85 + 0.3 * ((seed * 7.31) % 1), hue = ((seed * 13.7) % 1) - 0.5, C = e.ic.array, ci = e.n * 3;
+        const v = 0.85 + 0.3 * ((seed * 7.31) % 1), hue = ((seed * 13.7) % 1) - 0.5, ci = at * 3;
         C[ci] = v * (1 + hue * 0.12); C[ci + 1] = v; C[ci + 2] = v * (1 - hue * 0.12);
-        e.ish.array[e.n * 2] = kk; e.ish.array[e.n * 2 + 1] = y0;
+        S[at * 2] = kk; S[at * 2 + 1] = y0;
         e.n++;
       }
     }
@@ -321,8 +346,7 @@ export class Trees {
     if (grew) return this.update(camera, true);
     let tot = 0;
     for (const row of this.meshes) for (const e of row) {
-      if (e.trunk) { e.trunk.count = e.n; e.trunk.visible = e.n > 0; }
-      if (e.crown) { e.crown.count = e.n; e.crown.visible = e.n > 0; }
+      for (const m of [e.trunk, e.crown]) if (m) { m.count = e.n; m.visible = e.n > 0; m.userData.casters = e.nc; }
       if (e.n) {
         e.im.clearUpdateRanges(); e.im.addUpdateRange(0, e.n * 16); e.im.needsUpdate = true;
         e.ic.clearUpdateRanges(); e.ic.addUpdateRange(0, e.n * 3); e.ic.needsUpdate = true;

@@ -32,7 +32,8 @@ const res = await page.evaluate(async (p, vf, pts, W, H) => {
     out.push({ px: s, hits: hits.map(h => {
       const o = h.object, gi = o.geometry, ix = gi.index, pa = gi.attributes.position;
       const tri = [];
-      if (h.face) for (const v of [h.face.a, h.face.b, h.face.c]) tri.push([pa.getX(v), pa.getY(v), pa.getZ(v)].map(n => +n.toFixed(1)));
+      if (h.face) for (const v of [h.face.a, h.face.b, h.face.c]) tri.push(new THREE.Vector3(pa.getX(v), pa.getY(v), pa.getZ(v)).applyMatrix4(o.matrixWorld).toArray().map(n => +n.toFixed(1)));
+      // (walls and roofs: packed numbers, see buildings.worker.js Pack)
       const ex = gi.attributes.fex && h.face ? [0, 1, 2, 3].map(k => +gi.attributes.fex.array[h.face.a * 4 + k].toFixed(2)) : null;
       return { name: o.name || o.parent?.name || o.type, mat: o.material.name || o.material.type, d: +h.distance.toFixed(1), pt: h.point.toArray().map(n => +n.toFixed(1)), face: h.faceIndex, tri, fex: ex };
     }) });

@@ -23,7 +23,7 @@ const W_SKIRT = 0.505, W_GLASS = 0.6, W_OUT = 0.82, R_NEWEL = 0.42, SPEED = 0.45
 let MATS = null;
 function materials() {
   if (MATS) return MATS;
-  const glass = new THREE.MeshStandardMaterial({ color: 0xd2e0da, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xd2e0da, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 0.5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   glass.userData.noShadow = true;
   MATS = {
     concrete: aoMat(new THREE.MeshStandardMaterial({ color: 0xd7d3cb, roughness: 0.88 })),

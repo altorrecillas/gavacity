@@ -461,17 +461,18 @@ self.onmessage = (ev) => {
     self.postMessage({ type: 'ready' });
   } else if (m.type === 'build') {
     for (const c of m.chunks) {
-      const side = new Buf(), curb = new Buf(), mark = new Buf(), wall = new WBuf(), fence = new WBuf();
+      // (sidewalks and curbs share their material: one mesh, one draw call)
+      const side = new Buf(), mark = new Buf(), wall = new WBuf(), fence = new WBuf();
       buildSidewalks(c, side);
-      buildCurbs(c, curb);
+      buildCurbs(c, side);
       if (!OM) buildMarkings(c, mark);      // the measured markings replace the street-type rules
       buildCrossings(c, mark);
       if (!OM) buildExtraMarks(c, mark);
       buildOrthoMarks(c, mark);
       buildWalls(c, wall, fence);
-      const res = { chunk: c, side: side.out(), curb: curb.out(), mark: mark.out(), wall: wall.out(), fence: fence.out() };
+      const res = { chunk: c, side: side.out(), mark: mark.out(), wall: wall.out(), fence: fence.out() };
       const tr = [];
-      for (const k of ['side', 'curb', 'mark', 'wall', 'fence']) for (const a of Object.values(res[k])) tr.push(a.buffer);
+      for (const k of ['side', 'mark', 'wall', 'fence']) for (const a of Object.values(res[k])) tr.push(a.buffer);
       self.postMessage({ type: 'chunk', ...res }, tr);
     }
     self.postMessage({ type: 'batchDone' });

@@ -2,7 +2,8 @@
 // rebuild and render the same pose again. The two frames should match (mean abs difference printed) and the
 // console should show no GL errors; the page's memory before and after is printed too.
 // usage: node ctxloss.mjs <x> <z> <heading deg> <outdir>   (game served at http://127.0.0.1:8123, PORT=… for another;
-// TRACE=1: see below)
+// TRACE=1: see below; CARGA=1: lose it once more, first, while the town is still going up to the GPU, which is when a
+// phone is most likely to)
 import puppeteer from 'puppeteer-core';
 import { GL_ARGS } from './gl.mjs';
 import fs from 'fs';
@@ -31,7 +32,22 @@ if (process.env.TRACE) await page.evaluateOnNewDocument(() => {
   }
 });
 await page.goto(url, { waitUntil: 'load', timeout: 120000 });
-await page.waitForFunction('window.__ready === true', { timeout: 900000, polling: 2000 });
+const lose = () => page.evaluate(() => new Promise(r => {
+  const ext = window.__game.renderer.getContext().getExtension('WEBGL_lose_context');
+  ext.loseContext();
+  setTimeout(() => { ext.restoreContext(); setTimeout(r, 500); }, 1500);
+}));
+if (process.env.CARGA) {
+  const n = await page.evaluate(async () => {
+    const { uploadsWaiting } = await import('./src/world/gpuOnly.js'), t0 = performance.now();
+    let n = 0;
+    while (!(window.__game && (n = uploadsWaiting()) > 4) && performance.now() - t0 < 60000) await new Promise((r) => setTimeout(r, 5));
+    return n;
+  });
+  console.log('context lost while loading, with', n, 'meshes waiting');
+  await lose();
+}
+await page.waitForFunction('window.__ready === true', { timeout: 900000, polling: 500 });
 const settle = async () => {
   await page.waitForFunction(() => { const g = window.__game; return g.buildings.idle(g.camera) & g.streets.idle(g.camera); }, { polling: 200, timeout: 600000 });
   await page.evaluate(() => new Promise(r => { let k = 0; const f = () => (++k >= 40) ? r() : requestAnimationFrame(f); requestAnimationFrame(f); }));
@@ -54,11 +70,11 @@ const m0 = await mem();
 const a = await grab();
 fs.writeFileSync(`${outDir}/before.jpg`, Buffer.from(a.split(',')[1], 'base64'));
 const mark = log.length;
-await page.evaluate(() => new Promise(r => {
-  const ext = window.__game.renderer.getContext().getExtension('WEBGL_lose_context');
-  ext.loseContext();
-  setTimeout(() => { ext.restoreContext(); setTimeout(r, 500); }, 1500);
-}));
+if (process.env.CARGA) {
+  const t = await page.evaluate(() => { const b = window.__game.buildings; return `${b.built} of ${b.total} chunks, hidden meshes: ${b.cells.flatMap((c) => c.meshes).filter((m) => !m.visible).length}`; });
+  console.log('after that first loss:', t);
+}
+await lose();
 await settle();
 // what the resolution governor does in the game (pinned off here by pr=1): resize the drawing buffer and back, so the
 // SSAO targets that lived through the loss are re-allocated (stale dispose listeners showed up only that way)

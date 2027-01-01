@@ -5,6 +5,7 @@ import { HeightField, footPoly } from './heightfield.js';
 import { NOISE_GLSL } from '../render/glsl.js';
 import { clipUniforms, CLIP_GLSL } from './clip.js';
 import { wxShader } from './weatherShader.js';
+import { sunBox } from './sky.js';            // what the sun's shadow map covers
 
 // night and rain (weatherShader.js): asphalt and paving darken and shine when wet, standing water collects on
 // them (less on paving and gravel), soil darkens most; lit by the street lamps and car lights. Off by day.
@@ -282,12 +283,16 @@ ${FOOT_TEST}
       g.instanceCount = 0;
       const m = new THREE.Mesh(g, mat);
       m.customDepthMaterial = depthMat;
+      // shadow pass: only the tiles that can leave a shadow in the sun's shadow map (update() puts them first)
+      const L = { mesh: m, attr, cell: TILE / cells, now: [], rest: [], dirty: false };
+      m.onBeforeShadow = () => { g.instanceCount = L.now.length; };
+      m.onAfterShadow = () => { g.instanceCount = L.now.length + L.rest.length; };
       m.frustumCulled = false;
       m.receiveShadow = true;
       m.castShadow = true;
       m.name = 'terrainLOD' + l;
       this.group.add(m);
-      this.lods.push({ mesh: m, attr, cell: TILE / cells });
+      this.lods.push(L);
     }
     // tile grid over the near field
     this.tiles = [];
@@ -413,8 +418,14 @@ ${FOOT_TEST}
     this._m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._m);
     const cx = camera.position.x, cz = camera.position.z, cy = camera.position.y;
-    const counts = new Array(LODS).fill(0);
+    for (const L of this.lods) L.now.length = L.rest.length = 0;
     const hgt = Math.max(0, cy - this.heightAt(cx, cz));
+    // (24 m more, for whoever updates the ground before the sky: the shadow map moves after this, in the same frame)
+    const B = sunBox, casts = (b) => {
+      const x = (b.min.x + b.max.x) / 2, y = (b.min.y + b.max.y) / 2, z = (b.min.z + b.max.z) / 2, h = TILE / 2, hy = b.max.y - y;
+      const over = (a, v) => Math.abs(a.x * x + a.y * y + a.z * z - v) < B.r + 24 + (Math.abs(a.x) + Math.abs(a.z)) * h + Math.abs(a.y) * hy;
+      return !B.r || (over(B.ax, B.x) && over(B.ay, B.y));
+    };
     for (const t of this.tiles) {
       if (!this._frustum.intersectsBox(t.box)) continue;
       const dx = Math.max(t.ox - cx, 0, cx - (t.ox + TILE));
@@ -422,14 +433,19 @@ ${FOOT_TEST}
       const d = Math.hypot(dx, dz, hgt * 0.7);
       let l = 0; while (d > LOD_DIST[l]) l++;
       const L = this.lods[l];
-      const k = counts[l]++;
-      L.attr.array[k * 4] = t.ox; L.attr.array[k * 4 + 1] = t.oz; L.attr.array[k * 4 + 2] = TILE; L.attr.array[k * 4 + 3] = L.cell;
+      (casts(t.box) ? L.now : L.rest).push(t);
     }
     for (let l = 0; l < LODS; l++) {
       const L = this.lods[l];
-      L.mesh.geometry.instanceCount = counts[l];
-      L.attr.clearUpdateRanges();
-      L.attr.addUpdateRange(0, counts[l] * 4);
+      const A = L.attr.array, n = L.mesh.geometry.instanceCount = L.now.length + L.rest.length;
+      let k = 0;
+      for (const list of [L.now, L.rest]) for (const t of list) {
+        if (A[k] !== t.ox || A[k + 1] !== t.oz || A[k + 3] !== L.cell) { A[k] = t.ox; A[k + 1] = t.oz; A[k + 2] = TILE; A[k + 3] = L.cell; L.dirty = true; }
+        k += 4;
+      }
+      if (!L.dirty) continue;             // the same tiles as in the last frame: nothing to upload
+      L.dirty = false;
+      L.attr.addUpdateRange(0, n * 4);    // (on top of what is still waiting for a draw: three uploads and clears them all)
       L.attr.needsUpdate = true;
     }
   }

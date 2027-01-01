@@ -70,7 +70,7 @@ function makeSignMaterial() {
 // Bus shelter glass: clear, reflective, not tinted by the instance colour (which carries the face index).
 function makeGlassMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0xdde6e4, roughness: 0.06, metalness: 0.0, transparent: true, opacity: 0.2,
-    depthWrite: false, side: THREE.DoubleSide, name: 'prop_glass' });
+    depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, name: 'prop_glass' });   // (thin panes: both sides in one draw)
   m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', ''); };
   m.customProgramCacheKey = () => 'prop_glass1';
   return m;

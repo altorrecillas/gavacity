@@ -24,6 +24,10 @@ export function lostGeometry(geo) {
   return false;
 }
 
+// The same for a mesh, or one that was still waiting for its frame (uploadNextFrame): the loss took it out of the queue
+// (render/contextLoss.js disposes every geometry) and nobody would ever show it.
+export function lostMesh(m) { return !!m && (!!m.userData.spreadGone || lostGeometry(m.geometry)); }
+
 // A mesh is uploaded to the GPU only when it is first drawn, so the arrays of chunks that never came into view
 // would stay in memory. Skip frustum culling for the first frame: every new mesh is drawn (and uploaded) once.
 //
@@ -68,6 +72,8 @@ export function uploadNextFrame(mesh, { spread = false } = {}) {
   }
   return mesh;
 }
+// drawn at least once since uploadNextFrame, so on the GPU (a null mesh has nothing to wait for)
+export function uploaded(m) { return !m || (!m.userData.spread && m.frustumCulled); }
 // meshes still waiting for their frame, anywhere (Buildings / Streets idle() and done wait on 0)
 export function uploadsWaiting() {
   let n = 0;
@@ -80,8 +86,8 @@ export function uploadsPending(x, z, r = 300) {
   let n = 0;
   for (const m of waiting) {
     if (!m.parent || m.userData.spreadGone) continue;
-    const s = m.geometry.boundingSphere;
-    if (!s || Math.hypot(s.center.x - x, s.center.z - z) < r + s.radius) n++;
+    const s = m.geometry.boundingSphere, e = m.matrix.elements, k = e[0];     // (moved and scaled, never turned)
+    if (!s || Math.hypot(s.center.x * k + e[12] - x, s.center.z * k + e[14] - z) < r + s.radius * k) n++;
   }
   return n;
 }

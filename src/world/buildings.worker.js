@@ -1,5 +1,6 @@
-// Builds building geometry per map chunk from the compact Catastro/OSM pack.
-// Output per chunk: walls (facade shader) and roofs (roof shader) as typed arrays.
+// Builds the buildings' geometry from the compact Catastro/OSM pack, as typed arrays.
+// For each square of the town (buildings.js: up to 4 x 4 map chunks): walls (facade shader) and roofs (roof shader), in
+// compact vertices. For each map chunk near the camera: its 3D balconies and railings, in plain ones.
 import { ShapeUtils, Vector2 } from '../../vendor/three/build/three.core.js';
 
 const R_FLAT = 0, R_GABLE = 1, R_HIP = 2, R_FLAT_PLAIN = 3, R_SHED_JS = 4, R_CONE = 5, R_DOME = 6;   // 5/6: landmarks (towers, lanterns, domes)
@@ -7,26 +8,125 @@ const PARAPET = 1.0;
 
 let P = null; // pack arrays
 
+const grow = (a, n) => { const b = new a.constructor(Math.max(n, a.length * 2)); b.set(a); return b; };
+const u16 = (ix, n) => (n > 65535 ? ix : Uint16Array.from(ix));
+
+// plain vertices (balconies and railings): 44 bytes
 class Buf {
-  constructor(withFc = false) { this.pos = []; this.nrm = []; this.uv = []; this.ex = []; this.idx = []; this.n = 0; this.fc = withFc ? [] : null; this.cur = [0, 0, 0, 0]; }
+  constructor() {
+    this.cur = [0, 0, 0, 0]; this.n = 0; this.ni = 0; this.cap = 1024;
+    this.pos = new Float32Array(this.cap * 3); this.nrm = new Int8Array(this.cap * 4); this.uv = new Float32Array(this.cap * 2);
+    this.ex = new Float32Array(this.cap * 4); this.fc = new Uint8Array(this.cap * 4);
+    this.ix = new Uint32Array(this.cap * 2);
+    this.idx = { push: (...v) => { if (this.ni + v.length > this.ix.length) this.ix = grow(this.ix, this.ni + v.length); for (const i of v) this.ix[this.ni++] = i; } };
+  }
   vert(x, y, z, nx, ny, nz, u, v, e0, e1, e2, e3) {
-    this.pos.push(x, y, z); this.nrm.push(nx, ny, nz); this.uv.push(u, v); this.ex.push(e0, e1, e2, e3);
-    if (this.fc) this.fc.push(this.cur[0], this.cur[1], this.cur[2], this.cur[3]);
-    return this.n++;
+    if (this.n === this.cap) { for (const a of ['pos', 'nrm', 'uv', 'ex', 'fc']) this[a] = grow(this[a], 0); this.cap *= 2; }
+    const n = this.n++, i = n * 4;
+    this.pos[n * 3] = x; this.pos[n * 3 + 1] = y; this.pos[n * 3 + 2] = z;
+    this.nrm[i] = Math.round(nx * 127); this.nrm[i + 1] = Math.round(ny * 127); this.nrm[i + 2] = Math.round(nz * 127);
+    this.uv[n * 2] = u; this.uv[n * 2 + 1] = v;
+    this.ex[i] = e0; this.ex[i + 1] = e1; this.ex[i + 2] = e2; this.ex[i + 3] = e3;
+    this.fc.set(this.cur, i);
+    return n;
+  }
+  add(B) {                                  // (everything in B, after what is here)
+    const n = this.n;
+    while (n + B.n > this.cap) { for (const a of ['pos', 'nrm', 'uv', 'ex', 'fc']) this[a] = grow(this[a], 0); this.cap *= 2; }
+    this.pos.set(B.pos.subarray(0, B.n * 3), n * 3); this.uv.set(B.uv.subarray(0, B.n * 2), n * 2);
+    for (const a of ['nrm', 'ex', 'fc']) this[a].set(B[a].subarray(0, B.n * 4), n * 4);
+    if (this.ni + B.ni > this.ix.length) this.ix = grow(this.ix, this.ni + B.ni);
+    for (let k = 0; k < B.ni; k++) this.ix[this.ni++] = B.ix[k] + n;
+    this.n += B.n;
   }
   finish() {
     const n = this.n;
-    const pos = new Float32Array(this.pos);
-    const nrm = new Int8Array(n * 4);
-    for (let i = 0; i < n; i++) {
-      nrm[i * 4] = Math.round(this.nrm[i * 3] * 127); nrm[i * 4 + 1] = Math.round(this.nrm[i * 3 + 1] * 127); nrm[i * 4 + 2] = Math.round(this.nrm[i * 3 + 2] * 127);
-    }
-    const uv = new Float32Array(this.uv);
-    const ex = new Float32Array(this.ex);
-    const idx = n > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx);
-    const fc = this.fc ? new Uint8Array(this.fc) : null;
-    return { pos, nrm, uv, ex, idx, fc };
+    return { pos: this.pos.slice(0, n * 3), nrm: this.nrm.slice(0, n * 4), uv: this.uv.slice(0, n * 2), ex: this.ex.slice(0, n * 4), fc: this.fc.slice(0, n * 4),
+      idx: u16(this.ix.slice(0, this.ni), n), bound: bound(this.pos, 3, n) };
   }
+}
+
+// ---- compact vertices (walls and roofs) ---------------------------------------------------------------
+// Walls 28 bytes a vertex and roofs 20, unpacked in the vertex shaders (buildingMaterials.js). What feeds a hash (which
+// window has its shutter down, which carries an awning) or a count (how many bays a wall has) has to come out as if it
+// had not been packed, here and in the balconies, which are built from the same numbers: floors + seed travels as the
+// two halves of its float32, and the wall length with 8 more bits than its step, nudged when it falls on a boundary.
+//   position  int16 x4   steps of STEP m from the middle of its square. The lattice is the same for the whole town (the
+//                        middles are on it), and a corner that two buildings share is one point (weld()): no cracks
+//   normal    int8 x4
+//   uv        uint16 x2  (u + uv0[0], v + uv0[1]) * UV_Q · roofs with the world's x, z as uv: unused
+//   walls: fex   uint16 x4  (length * LEN_Q, floor height * FH_Q, low and high half of floors + seed)
+//          fcol  uint8 x4   (facade sheet, 2 bytes; style + 16 * kind; the 8 extra bits of the length)
+//   roofs: fex   uint8 x4   (r, g, b, kind + 16 where uv is the world's x, z)
+// What only a camera above the rim can see (flat roofs, the inner side of their parapets and its coping) goes at the end
+// of the index, lowest rim first: `base` indices are always drawn, and above[k] more for a camera over rim[k].
+const STEP = 1 / 56, LEN_Q = 224, FH_Q = 1500, WALL_UV = [0.05, 40, 224, 300], ROOF_UV = [160, 160, 204, 204];
+const F1 = new Float32Array(1), U2 = new Uint16Array(F1.buffer), f32r = Math.fround;
+class Pack {
+  constructor(walls, mid, scale) {
+    this.walls = walls; this.mid = mid; this.k = 1 / scale; this.uvq = walls ? WALL_UV : ROOF_UV;
+    this.cur = [0, 0, 0, 0]; this.world = 0; this.n = 0; this.cap = 4096; this.len = this.bw = -1; this.q = 0;
+    this.pos = new Int16Array(this.cap * 4); this.nrm = new Int8Array(this.cap * 4); this.uv = new Uint16Array(this.cap * 2);
+    this.ex = walls ? new Uint16Array(this.cap * 4) : new Uint8Array(this.cap * 4); this.fc = walls ? new Uint8Array(this.cap * 4) : null;
+    this.main = { ix: new Uint32Array(8192), n: 0 }; this.high = { ix: new Uint32Array(8192), n: 0 }; this.blocks = [];
+    this.to = this.main;
+    this.idx = { push: (...v) => { const t = this.to; if (t.n + v.length > t.ix.length) t.ix = grow(t.ix, t.n + v.length); for (const i of v) t.ix[t.n++] = i; } };
+  }
+  // the triangles from here on can only be seen from above y (null: from anywhere)
+  above(y) {
+    const b = this.blocks[this.blocks.length - 1];
+    if (this.to === this.high) { b.n = this.high.n - b.at; if (!b.n) this.blocks.pop(); }
+    this.to = y === null ? this.main : this.high;
+    if (y !== null) this.blocks.push({ y, at: this.high.n, n: 0 });
+  }
+  // the wall length, in 1/256 of its step: the shader must take the same decisions with it as with the real one
+  _len(len, bw) {
+    if (len === this.len && bw === this.bw) return this.q;
+    const b = f32r(bw), L = f32r(len), k7 = Math.floor(f32r(L * 7)), bays = Math.floor(f32r(f32r(L / b) + 0.5)), long = L > 2.5, Q = LEN_Q * 256;
+    const same = (l) => Math.floor(l * 7) === k7 && Math.floor(l / b + 0.5) === bays && (l > 2.5) === long;
+    let q = Math.min(65535 * 256 + 255, Math.floor(L * Q));
+    for (const d of [0, 1, -1, 2, -2, 3, -3, 4, -4]) { const l = (q + d + 0.5) / Q; if (same(l * (1 - 3e-7)) && same(l * (1 + 3e-7))) { q += d; break; } }
+    this.len = len; this.bw = bw;
+    return (this.q = q);
+  }
+  vert(x, y, z, nx, ny, nz, u, v, e0, e1, e2, e3) {
+    if (this.n === this.cap) { for (const a of ['pos', 'nrm', 'uv', 'ex', 'fc']) if (this[a]) this[a] = grow(this[a], 0); this.cap *= 2; }
+    const n = this.n++, i = n * 4, k = this.k, p = this.pos, e = this.ex, m = this.mid, g = this.uvq;
+    p[i] = Math.round((x - m[0]) * k); p[i + 1] = Math.round((y - m[1]) * k); p[i + 2] = Math.round((z - m[2]) * k);
+    this.nrm[i] = Math.round(nx * 127); this.nrm[i + 1] = Math.round(ny * 127); this.nrm[i + 2] = Math.round(nz * 127);
+    if (!this.world) { this.uv[n * 2] = Math.max(0, Math.min(65535, Math.round((u + g[0]) * g[2]))); this.uv[n * 2 + 1] = Math.max(0, Math.min(65535, Math.round((v + g[1]) * g[3]))); }
+    if (this.walls) {
+      const c = this.cur, f = this.fc, q = this._len(e0, Math.max(P.fd[(c[0] + c[1] * 256) * 80 + 47] / 10, 1.2));
+      F1[0] = e3;
+      e[i] = q >> 8; e[i + 1] = Math.min(65535, Math.round(e1 * FH_Q)); e[i + 2] = U2[0]; e[i + 3] = U2[1];
+      f[i] = c[0]; f[i + 1] = c[1]; f[i + 2] = e2; f[i + 3] = q & 255;
+    } else {
+      e[i] = Math.round(e0 * 255); e[i + 1] = Math.round(e1 * 255); e[i + 2] = Math.round(e2 * 255); e[i + 3] = e3 + 16 * this.world;
+    }
+    return n;
+  }
+  finish() {
+    const n = this.n, c4 = (a) => (a ? a.slice(0, n * 4) : null), base = this.main.n, ix = new Uint32Array(base + this.high.n), rim = [], above = [];
+    ix.set(this.main.ix.subarray(0, base));
+    let at = base;
+    for (const b of this.blocks.sort((a, c) => a.y - c.y)) {
+      ix.set(this.high.ix.subarray(b.at, b.at + b.n), at); at += b.n;
+      if (!rim.length || b.y > rim[rim.length - 1] + 0.25) { rim.push(b.y); above.push(0); }      // (by steps of 25 cm)
+      above[above.length - 1] = at - base;
+    }
+    return { pos: c4(this.pos), nrm: c4(this.nrm), uv: this.uv.slice(0, n * 2), ex: c4(this.ex), fc: c4(this.fc), idx: u16(ix, n),
+      base, rim: Float32Array.from(rim), above: Uint32Array.from(above), bound: bound(this.pos, 4, n) };
+  }
+}
+// box and sphere round n points of s numbers: [x0, y0, z0, x1, y1, z1, radius] (the sphere's centre is the box's)
+function bound(p, s, n) {
+  const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity, 0];
+  for (let i = 0; i < n * s; i += s) for (let k = 0; k < 3; k++) { const v = p[i + k]; if (v < b[k]) b[k] = v; if (v > b[k + 3]) b[k + 3] = v; }
+  const x = (b[0] + b[3]) / 2, y = (b[1] + b[4]) / 2, z = (b[2] + b[5]) / 2;
+  let r = 0;
+  for (let i = 0; i < n * s; i += s) { const d = (p[i] - x) ** 2 + (p[i + 1] - y) ** 2 + (p[i + 2] - z) ** 2; if (d > r) r = d; }
+  b[6] = Math.sqrt(r);
+  return b;
 }
 
 function signedArea(pts) {
@@ -65,6 +165,23 @@ function tri(B, A, Bp, C, ex, uvf) {
     const uv = uvf(P3);
     B.idx.push(B.vert(P3[0], P3[1], P3[2], nx, ny, nz, uv[0], uv[1], ex[0], ex[1], ex[2], ex[3]));
   }
+}
+
+function insideRings(rings, x, z) {
+  let c = false;
+  for (const r of rings) for (let k = 0, j = r.length - 1; k < r.length; j = k++) if ((r[k][1] > z) !== (r[j][1] > z) && x < r[k][0] + (r[j][0] - r[k][0]) * (z - r[k][1]) / (r[j][1] - r[k][1])) c = !c;
+  return c;
+}
+
+// does any of p-q lie outside the rings?
+function leaves(rings, p, q) {
+  const dx = q[0] - p[0], dz = q[1] - p[1];
+  for (const r of rings) for (let k = 0, j = r.length - 1; k < r.length; j = k++) {
+    const a = r[j], b = r[k], ex = b[0] - a[0], ez = b[1] - a[1];
+    if (((a[0] - p[0]) * dz - (a[1] - p[1]) * dx > 0) !== ((b[0] - p[0]) * dz - (b[1] - p[1]) * dx > 0) &&
+      ((p[0] - a[0]) * ez - (p[1] - a[1]) * ex > 0) !== ((q[0] - a[0]) * ez - (q[1] - a[1]) * ex > 0)) return true;
+  }
+  return !insideRings(rings, p[0] + dx / 2, p[1] + dz / 2);
 }
 
 function offsetRing(pts, d, sgn) {
@@ -323,7 +440,7 @@ function canvas(D, W, u0, u1, pts, v0, ex) {
     const A = i3(a), Bq = i3(b), C = i3(c);
     const ux = Bq[0] - A[0], uy = Bq[1] - A[1], uz = Bq[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
     const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
-    const nn = [D.nrm[a * 3], D.nrm[a * 3 + 1], D.nrm[a * 3 + 2]];
+    const nn = [D.nrm[a * 4], D.nrm[a * 4 + 1], D.nrm[a * 4 + 2]];
     if (cx * nn[0] + cy * nn[1] + cz * nn[2] >= 0) D.idx.push(a, b, c, a, c, d); else D.idx.push(a, c, b, a, d, c);
   }
 }
@@ -373,6 +490,7 @@ function roll(D, W, u0, u1, wc, yc, rad, ex) {
   }
 }
 
+// W, R: walls and roofs, or null · D, K: balconies and railings, or null
 function buildPiece(i, W, R, D, K) {
   const pf = P.pf, pm = P.pm, pi = P.pi, rings = P.rings, verts = P.verts;
   const ax = pf[i * 10], az = pf[i * 10 + 1], base = pf[i * 10 + 2], top = pf[i * 10 + 3];
@@ -382,8 +500,8 @@ function buildPiece(i, W, R, D, K) {
   const rr = pm[o8 + 4] / 255, rg = pm[o8 + 5] / 255, rb = pm[o8 + 6] / 255;
   // facade sheet record index travels in the fcol bytes (the shaders fetch the record from the sheet texture)
   const S = sheet(i);
-  W.cur = [S.id & 255, (S.id >> 8) & 255, (S.id >> 16) & 255, 1];
-  if (D) { D.cur = W.cur; K.cur = W.cur; }
+  const setSheet = (T) => { const c = [T.id & 255, (T.id >> 8) & 255, (T.id >> 16) & 255, 1]; for (const B of [W, D, K]) if (B) B.cur = c; };
+  setSheet(S);
   const r0 = pi[i * 4], rc = pi[i * 4 + 1];
   const seed = ((i * 2654435761) >>> 0) % 65536 / 65536;
   const usable = Math.max(2.5, height - (roof === R_FLAT ? PARAPET : 0));
@@ -391,12 +509,14 @@ function buildPiece(i, W, R, D, K) {
   const fs = floors + seed * 0.998;
   const rk = roof > R_SHED_JS ? R_HIP : roof;    // wall kind: cone / dome towers behave like hip-roofed walls (kind ≤ 4)
   const ex = [0, fh, style + rk * 16, fs];
-  const ringPts = [];
+  // (weldPts: where the walls and roofs put those corners; lengths, normals, uv and balconies go by the real ones)
+  const ringPts = [], weldPts = [];
   for (let r = r0; r < r0 + rc; r++) {
     const vs = rings[r * 3], cnt = rings[r * 3 + 1], sc = rings[r * 3 + 2] ? 0.1 : 0.01;
     const pts = [];
     for (let k = 0; k < cnt; k++) pts.push([ax + verts[(vs + k) * 2] * sc, az + verts[(vs + k) * 2 + 1] * sc]);
     ringPts.push(pts);
+    if (W) weldPts.push(pts.map((p, k) => [NB.at[(vs + k) * 2], NB.at[(vs + k) * 2 + 1]]));
   }
   const outer = ringPts[0];
   const outerSgn = signedArea(outer) > 0 ? 1 : -1;
@@ -414,23 +534,23 @@ function buildPiece(i, W, R, D, K) {
     for (let k = 0; k < pts.length; k++) {
       const p = pts[k], q = pts[(k + 1) % pts.length];
       const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (len < 0.05) continue;
+      if (len < 0.001) continue;
       const n = edgeNormal(p, q, sgn);
       const ef = r === 0 && EF ? EF[vs0 + k] : 0;
       const street = ef === 1;
       // a facade with its own sheet (landmarks: the church front vs its sides)
       const es = r === 0 && P.esh ? P.esh[vs0 + k] : 0xFFFFFFFF;
       const SE = es !== 0xFFFFFFFF ? sheetRec(es) : S;
-      W.cur = [SE.id & 255, (SE.id >> 8) & 255, (SE.id >> 16) & 255, 1];
-      if (D) { D.cur = W.cur; K.cur = W.cur; }
-      wallQuad(W, p, q, base, base, wallTop, wallTop, n, 0, len, gref, street ? exStreet : ef === 2 ? exParty : ex);
+      setSheet(SE);
+      if (W && !covered(i, p, q, len, n, base, wallTop, vs0 + k, vs0 + (k + 1) % pts.length)) wallQuad(W, weldPts[r][k], weldPts[r][(k + 1) % pts.length], base, base, wallTop, wallTop, n, 0, len, gref, street ? exStreet : ef === 2 ? exParty : ex);
+      if (len < 0.05) continue;      // (only the wall: without it, a slit in the corner)
       // roof-terrace railing above a low parapet (sheet parapet = railing): iron bars in the parapet colour
       if (railTop && r === 0 && K) quadN(K, [p[0], wallTop, p[1]], [q[0], wallTop, q[1]], [q[0], top, q[1]], [p[0], top, p[1]], [n[0], 0, n[1]], [0, 0, len, top - wallTop], [len, fh, style + 14 * 16, fs]);
       if (street && D && floors >= 2) balconies(D, K, p, q, n, len, gref, fh, floors, SE, fs, style);
     }
   }
-  W.cur = [S.id & 255, (S.id >> 8) & 255, (S.id >> 16) & 255, 1];
-  if (D) { D.cur = W.cur; K.cur = W.cur; }
+  if (!W) return;
+  setSheet(S);
   const rex = [roof, 0, seed, 0];
   const RC = [rr, rg, rb];
   if (roof === R_CONE || roof === R_DOME) {
@@ -463,14 +583,15 @@ function buildPiece(i, W, R, D, K) {
   }
   if (roof === R_FLAT || roof === R_FLAT_PLAIN || !(L > 0)) {
     const capY = roof === R_FLAT ? top - PARAPET : top;
+    W.above(wallTop); R.above(wallTop); R.world = 1;
     // cap
     const contour = outer.map(p => new Vector2(p[0], p[1]));
     const holes = ringPts.slice(1).map(h => h.map(p => new Vector2(p[0], p[1])));
     let tris;
     try { tris = ShapeUtils.triangulateShape(contour, holes); } catch (e) { tris = []; }
-    const all = outer.concat(...ringPts.slice(1));
+    const all = outer.concat(...ringPts.slice(1)), weld = weldPts.flat();
     const base0 = R.n;
-    for (const p of all) R.vert(p[0], capY, p[1], 0, 1, 0, p[0], p[1], RC[0], RC[1], RC[2], roof === R_FLAT ? 0 : 2);
+    for (let k = 0; k < all.length; k++) R.vert(weld[k][0], capY, weld[k][1], 0, 1, 0, all[k][0], all[k][1], RC[0], RC[1], RC[2], roof === R_FLAT ? 0 : 2);
     for (const t of tris) {
       // ensure upward facing
       const A = all[t[0]], Bq = all[t[1]], C = all[t[2]];
@@ -484,26 +605,28 @@ function buildPiece(i, W, R, D, K) {
         const pts = ringPts[r];
         const a = signedArea(pts);
         const sgn = r === 0 ? (a > 0 ? 1 : -1) : (a > 0 ? -1 : 1);
-        const inner = offsetRing(pts, 0.28, sgn);
+        const inner = offsetRing(pts, 0.28, sgn), c0 = R.n;
+        for (let k = 0; k < pts.length; k++) for (const o of [weldPts[r][k], inner[k]]) R.vert(o[0], wallTop, o[1], 0, 1, 0, 0, 0, 0.78, 0.76, 0.72, 3);
         for (let k = 0; k < pts.length; k++) {
           const k2 = (k + 1) % pts.length;
           const p = inner[k], q = inner[k2];
           const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
           if (len < 0.05) continue;
           const n = edgeNormal(pts[k], pts[k2], sgn);
+          // (in a strip thinner than its two parapets this one comes out of the other side: seen from the street)
+          const out = leaves(ringPts, p, q);
+          if (out) W.above(null);
           wallQuad(W, p, q, capY, capY, wallTop, wallTop, [-n[0], -n[1]], 0, len, gref, [len, fh, style + 15 * 16, fs]);
+          if (out) W.above(wallTop);
           // coping strip (roof material, light concrete)
           const o0 = pts[k], o1 = pts[k2];
-          const b0 = R.n;
-          R.vert(o0[0], wallTop, o0[1], 0, 1, 0, o0[0], o0[1], 0.78, 0.76, 0.72, 3);
-          R.vert(o1[0], wallTop, o1[1], 0, 1, 0, o1[0], o1[1], 0.78, 0.76, 0.72, 3);
-          R.vert(q[0], wallTop, q[1], 0, 1, 0, q[0], q[1], 0.78, 0.76, 0.72, 3);
-          R.vert(p[0], wallTop, p[1], 0, 1, 0, p[0], p[1], 0.78, 0.76, 0.72, 3);
+          const a0 = c0 + k * 2, a1 = c0 + k2 * 2;      // (outer and inner corner)
           const cr = (o1[0] - o0[0]) * (q[1] - o0[1]) - (o1[1] - o0[1]) * (q[0] - o0[0]);
-          if (-cr >= 0) R.idx.push(b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3); else R.idx.push(b0, b0 + 2, b0 + 1, b0, b0 + 3, b0 + 2);
+          if (-cr >= 0) R.idx.push(a0, a1, a1 + 1, a0, a1 + 1, a0 + 1); else R.idx.push(a0, a1 + 1, a1, a0, a0 + 1, a1 + 1);
         }
       }
     }
+    W.above(null); R.above(null); R.world = 0;
     return;
   }
   // pitched roof on the oriented bounding box (+ overhang; thin landmark parts such as a gable frontis get a coping)
@@ -550,32 +673,190 @@ function buildPiece(i, W, R, D, K) {
   }
 }
 
-function buildChunk(c) {
-  const first = P.chunkFirst[c], count = P.chunkCount[c];
-  const W = new Buf(true), R = new Buf(), D = new Buf(true), K = new Buf(true);
-  for (let i = first; i < first + count; i++) {
-    try { buildPiece(i, W, R, D, K); } catch (e) { /* skip malformed piece */ }
+// ---- walls nobody can see: the side of a building built against its neighbour (one in six) -----------------
+// True when all along the wall, 1 cm and 5 cm outside it, there is some other building that starts as low as this one
+// (or under the ground) and is opaque as high as this wall. A terrace is only opaque up to its floor, 1 m below its rim;
+// but where the wall runs along the terrace's own edge, its parapet stands in front of it up to the rim.
+// Also true when another building has the same wall, between the same two corners and as high (the map has a few
+// buildings twice, and since weld() their walls are in one plane: their windows would flicker through each other).
+const GRID = 16;
+let NB = null;
+function neighbours() {
+  const n = P.pf.length / 10, box = new Float32Array(n * 4), cells = new Map();
+  for (let i = 0; i < n; i++) {
+    const ax = P.pf[i * 10], az = P.pf[i * 10 + 1], r = P.pi[i * 4], vs = P.rings[r * 3], cnt = P.rings[r * 3 + 1], sc = P.rings[r * 3 + 2] ? 0.1 : 0.01;
+    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (let k = vs; k < vs + cnt; k++) { const x = ax + P.verts[k * 2] * sc, z = az + P.verts[k * 2 + 1] * sc; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    box.set([x0, z0, x1, z1], i * 4);
+    for (let gx = Math.floor(x0 / GRID); gx <= Math.floor(x1 / GRID); gx++) for (let gz = Math.floor(z0 / GRID); gz <= Math.floor(z1 / GRID); gz++) {
+      const k = gx * 65536 + gz, l = cells.get(k); if (l) l.push(i); else cells.set(k, [i]);
+    }
   }
-  return { chunk: c, walls: W.finish(), roofs: R.finish(), detail: D.finish(), bars: K.finish(), count };
+  return { box, cells, at: weld(n), tip: new Int8Array(n).fill(-1) };
+}
+// One point for each corner that several buildings share. Every building has its own, rounded to 1 cm round its own
+// middle: up to 15 mm apart, and the lattice would put one in three of those pairs on two different steps, a slit
+// through which the sky is seen once the wall between the two is gone. [x, z] of every vertex of P.verts, where the
+// ones of different buildings within 15 mm are moved to their mean (12 mm at most).
+const WELD = 0.015;
+function weld(n) {
+  const V = P.verts, nv = V.length / 2, at = new Float64Array(nv * 2), own = new Int32Array(nv).fill(-1);
+  for (let i = 0; i < n; i++) for (let r = P.pi[i * 4], re = r + P.pi[i * 4 + 1]; r < re; r++) {
+    const vs = P.rings[r * 3], sc = P.rings[r * 3 + 2] ? 0.1 : 0.01;
+    for (let k = vs; k < vs + P.rings[r * 3 + 1]; k++) { at[k * 2] = P.pf[i * 10] + V[k * 2] * sc; at[k * 2 + 1] = P.pf[i * 10 + 1] + V[k * 2 + 1] * sc; own[k] = i; }
+  }
+  const by = new Float64Array(nv), up = new Int32Array(nv).map((_, k) => k);      // (sorted by x: millimetres * 2^21 + vertex)
+  for (let k = 0; k < nv; k++) by[k] = Math.round((at[k * 2] + 20000) * 1000) * 2097152 + k;
+  by.sort();
+  const root = (k) => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; };
+  for (let a = 0; a < nv; a++) {
+    const i = by[a] % 2097152, x = at[i * 2], z = at[i * 2 + 1];
+    if (own[i] < 0) continue;
+    for (let b = a + 1; b < nv; b++) {
+      const j = by[b] % 2097152, dx = at[j * 2] - x, dz = at[j * 2 + 1] - z;
+      if (dx > WELD + 0.001) break;
+      if (own[j] >= 0 && own[j] !== own[i] && dx * dx + dz * dz <= WELD * WELD) up[root(j)] = root(i);
+    }
+  }
+  const sum = new Float64Array(nv * 2), cnt = new Uint8Array(nv);
+  for (let k = 0; k < nv; k++) { const r = root(k); sum[r * 2] += at[k * 2]; sum[r * 2 + 1] += at[k * 2 + 1]; cnt[r]++; }
+  for (let k = 0; k < nv; k++) { const r = root(k); if (cnt[r] > 1) { at[k * 2] = sum[r * 2] / cnt[r]; at[k * 2 + 1] = sum[r * 2 + 1] / cnt[r]; } }
+  return at;
+}
+// a terrace with an edge that gets no parapet (buildPiece skips the ones its corners eat up): it hides nothing with it
+function tipped(o) {
+  if (NB.tip[o] < 0) {
+    NB.tip[o] = 0;
+    for (let r0 = P.pi[o * 4], r = r0, re = r + P.pi[o * 4 + 1]; r < re; r++) {
+      const vs = P.rings[r * 3], sc = P.rings[r * 3 + 2] ? 0.1 : 0.01, pts = [];
+      for (let k = vs; k < vs + P.rings[r * 3 + 1]; k++) pts.push([P.verts[k * 2] * sc, P.verts[k * 2 + 1] * sc]);
+      const a = signedArea(pts), inner = offsetRing(pts, 0.28, r === r0 ? (a > 0 ? 1 : -1) : (a > 0 ? -1 : 1));
+      for (let k = 0; k < pts.length; k++) {
+        const j = (k + 1) % pts.length;
+        if (Math.hypot(pts[j][0] - pts[k][0], pts[j][1] - pts[k][1]) >= 0.15 && Math.hypot(inner[j][0] - inner[k][0], inner[j][1] - inner[k][1]) < 0.05) NB.tip[o] = 1;
+      }
+    }
+  }
+  return NB.tip[o] === 1;
+}
+// has piece o a wall between the corners v0 and v1, facing n as well?
+function twin(o, v0, v1, n) {
+  const at = NB.at, V = P.verts, x0 = at[v0 * 2], z0 = at[v0 * 2 + 1], x1 = at[v1 * 2], z1 = at[v1 * 2 + 1];
+  for (let r0 = P.pi[o * 4], r = r0, re = r + P.pi[o * 4 + 1]; r < re; r++) {
+    const vs = P.rings[r * 3], cnt = P.rings[r * 3 + 1];
+    for (let k = vs; k < vs + cnt; k++) {
+      const j = vs + (k - vs + 1) % cnt, same = at[k * 2] === x0 && at[k * 2 + 1] === z0 && at[j * 2] === x1 && at[j * 2 + 1] === z1;
+      if (!same && !(at[k * 2] === x1 && at[k * 2 + 1] === z1 && at[j * 2] === x0 && at[j * 2 + 1] === z0)) continue;
+      const pts = [];
+      for (let m = vs; m < vs + cnt; m++) pts.push([V[m * 2], V[m * 2 + 1]]);
+      const e = edgeNormal(pts[k - vs], pts[j - vs], (signedArea(pts) > 0) === (r === r0) ? 1 : -1);
+      if (e[0] * n[0] + e[1] * n[1] > 0) return true;
+    }
+  }
+  return false;
+}
+// the stretches of the line a + t (b - a) inside piece o: [t0, t1, t0, t1, ...] in order (even-odd over its rings)
+function stretches(o, ax, az, bx, bz) {
+  const ox = P.pf[o * 10], oz = P.pf[o * 10 + 1], V = P.verts, dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz, out = [];
+  const px = ax - ox, pz = az - oz;
+  for (let r = P.pi[o * 4], re = r + P.pi[o * 4 + 1]; r < re; r++) {
+    const vs = P.rings[r * 3], cnt = P.rings[r * 3 + 1], sc = P.rings[r * 3 + 2] ? 0.1 : 0.01;
+    let j = vs + cnt - 1, xj = V[j * 2] * sc - px, zj = V[j * 2 + 1] * sc - pz, sj = xj * dz - zj * dx;
+    for (let k = vs; k < vs + cnt; k++) {
+      const xk = V[k * 2] * sc - px, zk = V[k * 2 + 1] * sc - pz, sk = xk * dz - zk * dx;
+      if ((sk > 0) !== (sj > 0)) { const f = sk / (sk - sj), x = xk + (xj - xk) * f, z = zk + (zj - zk) * f; out.push((x * dx + z * dz) / l2); }
+      xj = xk; zj = zk; sj = sk;
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+function covered(i, p, q, len, n, base, wallTop, v0, v1) {
+  const x0 = Math.min(p[0], q[0]) - 0.06, x1 = Math.max(p[0], q[0]) + 0.06, z0 = Math.min(p[1], q[1]) - 0.06, z1 = Math.max(p[1], q[1]) + 0.06;
+  const near = [], B = NB.box;
+  for (let gx = Math.floor(x0 / GRID); gx <= Math.floor(x1 / GRID); gx++) for (let gz = Math.floor(z0 / GRID); gz <= Math.floor(z1 / GRID); gz++) {
+    const l = NB.cells.get(gx * 65536 + gz);
+    if (l) for (const o of l) {
+      const k = o * 10, top = P.pf[k + 3], b = P.pf[k + 2], kind = P.pm[o * P.pmStride + 2], flat = kind === R_FLAT;
+      if (o === i || top < wallTop - 0.01 || B[o * 4] > x1 || B[o * 4 + 2] < x0 || B[o * 4 + 1] > z1 || B[o * 4 + 3] < z0) continue;
+      if (b > base + (P.pf[k + 8] - b > 0.5 ? 0.3 : 0.01) || near.some((e) => e.o === o)) continue;     // (on the ground: its base is 0.6 m under it)
+      const rim = flat && P.fd[(P.fdi ? P.fdi[o] : 0) * 80 + 59] === 3 ? top - PARAPET + 0.3 : top;
+      const roof = flat ? top - PARAPET : kind === R_FLAT_PLAIN || !(P.pf[k + 5] > 0) ? top : top - 0.16;
+      if (rim >= wallTop - 0.01 && twin(o, v0, v1, n) && (rim > wallTop + 0.01 || b < base - 0.01 || (b < base + 0.01 && o < i))) return true;
+      if (rim >= wallTop - 0.01) near.push({ o, whole: roof >= wallTop - 0.01, edge: flat && !tipped(o) });
+    }
+  }
+  if (!near.length) return false;
+  const e = Math.min(0.02, len * 0.2) / len, gap = 0.01 / len;
+  for (const d of [0.05, 0.01]) {
+    const l = [];
+    for (const { o, whole, edge } of near) {
+      if (!whole && !edge) continue;
+      const t = stretches(o, p[0] + n[0] * d, p[1] + n[1] * d, q[0] + n[0] * d, q[1] + n[1] * d);
+      if (!t.length) continue;
+      if (whole) { for (let k = 0; k + 1 < t.length; k += 2) l.push([t[k], t[k + 1]]); continue; }
+      // (a terrace: less where it goes on behind the wall)
+      const u = stretches(o, p[0] - n[0] * 0.05, p[1] - n[1] * 0.05, q[0] - n[0] * 0.05, q[1] - n[1] * 0.05);
+      for (let k = 0; k + 1 < t.length; k += 2) {
+        let a = t[k];
+        for (let m = 0; m + 1 < u.length; m += 2) { if (u[m + 1] <= a || u[m] >= t[k + 1]) continue; if (u[m] > a) l.push([a, u[m]]); a = Math.max(a, u[m + 1]); }
+        if (a < t[k + 1]) l.push([a, t[k + 1]]);
+      }
+    }
+    let to = e;
+    for (const [a, b] of l.sort((v, w) => v[0] - w[0])) { if (a > to + gap) break; if (b > to) to = b; }
+    if (to < 1 - e) return false;
+  }
+  return true;
+}
+
+// walls and roofs of a square of chunks
+function buildCell(chunks) {
+  if (!NB) NB = neighbours();
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const c of chunks) for (let i = P.chunkFirst[c], e = i + P.chunkCount[c]; i < e; i++) {
+    const b = NB.box, o = i * 4, k = i * 10, pf = P.pf, kind = P.pm[i * P.pmStride + 2];
+    const hs = kind === R_FLAT || kind === R_FLAT_PLAIN ? 0 : Math.hypot(pf[k + 5], pf[k + 6]) / 2 + 1;      // (pitched roofs: their box and eaves)
+    lo[0] = Math.min(lo[0], b[o] - 1, pf[k] - hs); hi[0] = Math.max(hi[0], b[o + 2] + 1, pf[k] + hs);
+    lo[1] = Math.min(lo[1], pf[k + 2] - 1); hi[1] = Math.max(hi[1], pf[k + 3] + Math.max(0, pf[k + 7]) + 1);
+    lo[2] = Math.min(lo[2], b[o + 1] - 1, pf[k + 1] - hs); hi[2] = Math.max(hi[2], b[o + 3] + 1, pf[k + 1] + hs);
+  }
+  let scale = STEP;
+  while (Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + scale > 32767 * scale) scale *= 2;
+  const mid = lo.map((v, k) => Math.round((v + hi[k]) / 2 / scale) * scale);
+  const W = new Pack(true, mid, scale), R = new Pack(false, mid, scale);
+  for (const c of chunks) for (let i = P.chunkFirst[c], e = i + P.chunkCount[c]; i < e; i++) {
+    try { buildPiece(i, W, R, null, null); } catch (err) { W.above(null); R.above(null); R.world = 0; /* skip malformed piece */ }
+  }
+  return { mid, scale, walls: W.finish(), roofs: R.finish() };
+}
+
+// balconies and railings of a chunk: in one piece, or in four (by quarters of the chunk) where there are many
+const MANY = 24000;       // vertices (about 1 MB)
+function buildDetail(c) {
+  const g = P.grid, cx = g.x0 + (c % g.nx + 0.5) * g.size, cz = g.z0 + (Math.floor(c / g.nx) + 0.5) * g.size;
+  const D = [0, 1, 2, 3].map(() => new Buf()), K = D.map(() => new Buf());
+  for (let i = P.chunkFirst[c], e = i + P.chunkCount[c]; i < e; i++) {
+    const k = (P.pf[i * 10] > cx ? 1 : 0) + (P.pf[i * 10 + 1] > cz ? 2 : 0);
+    try { buildPiece(i, null, null, D[k], K[k]); } catch (err) { /* skip malformed piece */ }
+  }
+  return [D, K].map((l) => {
+    if (l.reduce((s, b) => s + b.n, 0) <= MANY) { for (const b of l.splice(1)) l[0].add(b); }
+    return l.filter((b) => b.ni).map((b) => b.finish());
+  });
 }
 
 self.onmessage = (ev) => {
-  const m = ev.data;
+  const m = ev.data, tr = [];
+  const send = (o, parts) => { for (const p of parts) for (const a of Object.values(p)) if (a && a.buffer && a.byteLength) tr.push(a.buffer); self.postMessage(o, tr); };
   if (m.type === 'init') {
-    P = m.arrays;
+    P = m.arrays; P.grid = m.grid; NB = null;
     P.pmStride = Math.round(P.pm.length / (P.pf.length / 10));
     self.postMessage({ type: 'ready' });
-  } else if (m.type === 'build') {
-    // jobs: [chunk, bits]; bit 1 = shell (walls + roofs), bit 2 = balconies + railings
-    const none = { pos: new Float32Array(0), nrm: new Int8Array(0), uv: new Float32Array(0), ex: new Float32Array(0), idx: new Uint16Array(0) };
-    for (const [c, parts] of m.jobs) {
-      const out = buildChunk(c);
-      if (!(parts & 1)) { out.walls = none; out.roofs = none; }
-      if (!(parts & 2)) { out.detail = none; out.bars = none; }
-      const tr = [];
-      for (const k of ['walls', 'roofs', 'detail', 'bars']) for (const a of Object.values(out[k])) if (a && a.byteLength && !tr.includes(a.buffer)) tr.push(a.buffer);
-      self.postMessage({ type: 'chunk', parts, ...out }, tr);
-    }
-    self.postMessage({ type: 'batchDone', id: m.id });
+  } else if (m.type === 'cell') {
+    const out = buildCell(m.chunks);
+    send({ type: 'cell', cell: m.cell, ...out }, [out.walls, out.roofs]);
+  } else if (m.type === 'detail') {
+    const [detail, bars] = buildDetail(m.chunk);
+    send({ type: 'detail', chunk: m.chunk, detail, bars }, [...detail, ...bars]);
   }
 };

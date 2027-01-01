@@ -1,7 +1,7 @@
 // Street-level geometry manager: raised sidewalks, curbs, road markings, zebra crossings.
 import * as THREE from 'three';
 import { clipUniforms, CLIP_GLSL } from './clip.js';
-import { gpuOnly, uploadNextFrame, lostGeometry, uploadsWaiting } from './gpuOnly.js';
+import { gpuOnly, uploadNextFrame, lostMesh, uploadsWaiting } from './gpuOnly.js';
 import { Q } from '../core/quality.js';
 import { NOISE_GLSL } from '../render/glsl.js';
 import { wxShader } from './weatherShader.js';
@@ -372,8 +372,7 @@ export class Streets {
       uploadNextFrame(mesh, { spread });
       this.group.add(mesh); return mesh;
     };
-    e.side = add(m.side, this.mat, 'sidewalk' + m.chunk, false);
-    e.curb = add(m.curb, this.mat, 'curb' + m.chunk, false);
+    e.side = add(m.side, this.mat, 'sidewalk' + m.chunk, false);      // (with its curbs)
     e.mark = add(m.mark, this.markMat, 'marks' + m.chunk, false);
     e.wall = add(m.wall, this.wallMat, 'walls' + m.chunk, true, false);
     e.fence = add(m.fence, this.fenceMat, 'fences' + m.chunk, false, false);
@@ -389,7 +388,7 @@ export class Streets {
   }
   _drop(id, dispose = true) {
     const e = this.chunks.get(id);
-    for (const k of ['side', 'curb', 'mark', 'wall', 'fence']) if (e[k]) { this.group.remove(e[k]); if (dispose) e[k].geometry.dispose(); }
+    for (const k of ['side', 'mark', 'wall', 'fence']) if (e[k]) { this.group.remove(e[k]); if (dispose) e[k].geometry.dispose(); }
     this.chunks.delete(id);
   }
   // free the chunks left behind and queue the missing ones around (x, z), nearest first
@@ -428,7 +427,7 @@ export class Streets {
   rebuildLost() {
     let n = 0;
     for (const [id, e] of [...this.chunks]) {
-      if (!['side', 'curb', 'mark', 'wall', 'fence'].some((k) => e[k] && lostGeometry(e[k].geometry))) continue;
+      if (!['side', 'mark', 'wall', 'fence'].some((k) => lostMesh(e[k]))) continue;
       this._drop(id, false); n++;      // its GL buffers died with the old context
     }
     this._sx = Infinity;

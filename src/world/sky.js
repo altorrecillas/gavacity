@@ -73,6 +73,11 @@ vec3 wxSky( vec3 day, vec3 dir ) {
 }
 `;
 
+// What the sun's shadow map covers, refreshed by Atmosphere.update(): a box of half width r around (x, y) on the plane
+// across the light, whose axes are ax and ay. Whoever draws many casters (trees.js, terrain.js) asks it which ones can
+// leave a shadow there. r = 0 until the first update.
+export const sunBox = { ax: new THREE.Vector3(1, 0, 0), ay: new THREE.Vector3(0, 0, 1), x: 0, y: 0, r: 0 };
+
 export class Atmosphere {
   constructor(renderer, scene, opts = {}) {
     this.renderer = renderer; this.scene = scene;
@@ -302,6 +307,7 @@ export class Atmosphere {
     const inv = lightRot.clone().invert();
     const p = focus.clone().applyMatrix4(inv);
     p.x = Math.round(p.x / texel) * texel; p.y = Math.round(p.y / texel) * texel;
+    sunBox.ax.setFromMatrixColumn(lightRot, 0); sunBox.ay.setFromMatrixColumn(lightRot, 1); sunBox.x = p.x; sunBox.y = p.y; sunBox.r = r;
     p.applyMatrix4(lightRot);
     this.sun.target.position.copy(p);
     this.sun.position.copy(p).addScaledVector(d, 1200);

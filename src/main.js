@@ -220,11 +220,9 @@ async function boot() {
     if (governor && hidden) governor.update(rawDt * 1000, performance.now());
     const t = clock.getElapsed();
     fly.update(dt);
-    terrain.update(camera);
     if (groundDetail) groundDetail.update(camera.position.x, camera.position.z);
     if (grass) grass.update(camera, t);
     water.update(t);
-    trees.update(camera);
     buildings.update(camera);
     streets.update(camera);
     cars.update(camera);
@@ -243,6 +241,7 @@ async function boot() {
     const focus = camera.position.clone();
     focus.y = terrain.heightAt(focus.x, focus.z);
     atmo.update(focus.addScaledVector(new THREE.Vector3(-Math.sin(fly.yaw), 0, -Math.cos(fly.yaw)), 60));
+    terrain.update(camera); trees.update(camera);      // after the sky: in the sun's pass they draw what its shadow map covers
     renderer.toneMappingExposure = atmo.exposure * autoExp.scale;
     // behind the loading screen the city is drawn only every 8th frame: enough to upload chunks and compile
     // shaders as they come, while the build and the screen's own background get the rest of the machine
@@ -254,7 +253,7 @@ async function boot() {
     frames++; acc += dt;
     if (acc > 0.5) { fps = frames / acc; frames = 0; acc = 0; }
     const p = camera.position;
-    $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}${traffic ? `  tráfico ${traffic.count} ${traffic.stats.ms.toFixed(2)}+${traffic.stats.msDraw.toFixed(2)}ms` : ''}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
+    $('debug').textContent = `${fps.toFixed(0)} fps  ${fly.walk ? 'andando (G)' : 'vuelo (G: andar)'}  x ${p.x.toFixed(0)} y ${p.y.toFixed(0)} z ${p.z.toFixed(0)}  calls ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M  edif ${buildings.chunks.size}+${buildings.built}/${buildings.total}  árboles ${trees.visible}  coches ${cars.visible}  props ${props.visible}${traffic ? `  tráfico ${traffic.count} ${traffic.stats.ms.toFixed(2)}+${traffic.stats.msDraw.toFixed(2)}ms` : ''}  exp ${renderer.toneMappingExposure.toFixed(2)}  ${Q.tier}${Q.forced ? '*' : ''} pr ${renderer.getPixelRatio().toFixed(2)}/${devicePixelRatio.toFixed(2)}  ${gpuShort}`;
     if (!hidden && (buildings.done || params.has('fast'))) { setLoad(1, 'Gavà está lista', 'Listo'); if (window.__loadingDone) window.__loadingDone(); else $('loading').classList.add('hidden'); hidden = true; }
     window.__ready = buildings.done && streets.done;
     requestAnimationFrame(frame);
