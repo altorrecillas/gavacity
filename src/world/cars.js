@@ -1,15 +1,14 @@
 // Parked cars at the positions the ICGC LiDAR (2022) measured, drawn as instanced generic models
-// (assets/models/cars.glb, built by tools/blender/build_cars.py). The material slots of each
+// (assets/models/cars.min.glb, built by tools/blender/build_cars.py). The material slots of each
 // type/LOD are merged into one geometry with per-vertex colour + PBR values: one draw call each.
 // cars.setHidden(list) leaves some out (a game with traffic hides the parked cars that stand in a lane,
 // roadGraph.parkedInLanes: cars the survey caught moving); setHidden(null) shows them all again (the default).
 import * as THREE from 'three';
 import { Q } from '../core/quality.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeCarMaterial, CAR_PBR, CAR_COLOURS } from './carMaterials.js';
+import { loadCarScene, TYPES } from './carScene.js';
 
-const TYPES = ['city', 'hatch', 'sedan', 'suv', 'van'];
 const LOD_D = [35, 130, 450];   // × Q.ds (quality tier)
 
 // the colour seen on the ortho (roof, washed by the haze) → the nearest usual paint
@@ -83,14 +82,14 @@ export class Cars {
   }
 
   async load(url) {
-    const gltf = await new GLTFLoader().loadAsync(url);
+    const scene = await loadCarScene(url);
     const mat = makeCarMaterial();
     const col = new THREE.Color();
-    gltf.scene.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
     this.meshes = TYPES.map(() => []);   // [type][lod] = {parts:[InstancedMesh], im, ic, cap, n}
     for (let t = 0; t < TYPES.length; t++) {
       for (let lod = 0; lod < 3; lod++) {
-        const node = gltf.scene.getObjectByName(`car_${TYPES[t]}_lod${lod}`);
+        const node = scene.getObjectByName(`car_${TYPES[t]}_lod${lod}`);
         const cap = Math.max(1, Math.min(this.perType[t], lod === 0 ? 400 : lod === 1 ? 1500 : this.perType[t]));
         const im = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16).setUsage(THREE.DynamicDrawUsage);
         const ic = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);

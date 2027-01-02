@@ -3,7 +3,7 @@
 // lights (and at amber when it can), gives way at junctions (by the class of the street, roundabouts first, give
 // way / stop signs) and does not enter a junction it cannot leave, turns along smooth curves with its indicators
 // on, and brakes for what crosses its path, cars of the game included (the player: it brakes, moves aside and may
-// sound the horn). Drawn as instanced copies of the parked cars' models (assets/models/cars.glb), with brake
+// sound the horn). Drawn as instanced copies of the parked cars' models (assets/models/cars.min.glb), with brake
 // lights and indicators.
 //
 //   const traffic = new Traffic(graph, { scene, models: await loadTrafficModels(), count, radius, signalTime });
@@ -40,9 +40,9 @@
 // Without a scene it only simulates (tests in Node). Signals: graph.signals with the same 60 s cycle the lenses
 // show (props.js); pass signalTime: () => propUniforms.uTime.value so both read the same clock.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeCarMaterial, CAR_PBR, CAR_COLOURS } from './carMaterials.js';
+import { loadCarScene, TYPES, TYPE_DIMS } from './carScene.js';
 import { Q } from '../core/quality.js';
 import { signalState, LIGHT, CLASS_WEIGHT } from './roadGraph.js';
 
@@ -52,8 +52,6 @@ export const TRAFFIC_TIERS = {
 // box layout: centre x, y, z · heading hx, hz · half length, half width, height · speed (m/s) · car index
 export const BOX = 10;
 
-const TYPES = ['city', 'hatch', 'sedan', 'suv', 'van'];
-const TYPE_DIMS = [[3.70, 1.70, 1.51], [4.28, 1.79, 1.48], [4.65, 1.81, 1.47], [4.42, 1.84, 1.65], [4.40, 1.85, 1.85]];   // length, width, height (no mirrors)
 const TYPE_MIX = [0.17, 0.33, 0.22, 0.18, 0.10];
 const LOD_D = [32, 120];          // m × Q.ds: LOD 0 / 1 / 2 (as the parked cars)
 // driving (IDM): max acceleration, comfortable deceleration, time headway, jam distance
@@ -1031,17 +1029,17 @@ function makeLightMaterial() {
   return m;
 }
 
-// The traffic's models: the parked cars' (assets/models/cars.glb), each type / LOD as one geometry with per-vertex
+// The traffic's models: the parked cars' (assets/models/cars.min.glb), each type / LOD as one geometry with per-vertex
 // colour and PBR values (as world/cars.js), the head / tail lights apart (LOD 0 and 1) so they can light up.
 export async function loadTrafficModels(url = 'assets/models/cars.glb') {
-  const gltf = await new GLTFLoader().loadAsync(url);
-  gltf.scene.updateMatrixWorld(true);
+  const scene = await loadCarScene(url);
+  scene.updateMatrixWorld(true);
   const col = new THREE.Color();
   const types = [];
   for (let t = 0; t < TYPES.length; t++) {
     const lods = [];
     for (let lod = 0; lod < 3; lod++) {
-      const node = gltf.scene.getObjectByName(`car_${TYPES[t]}_lod${lod}`);
+      const node = scene.getObjectByName(`car_${TYPES[t]}_lod${lod}`);
       if (!node) { lods.push(null); continue; }
       const inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
       const body = [], lamps = [];

@@ -14,6 +14,7 @@ import { sunBox } from './sky.js';            // what the sun's shadow map cover
 
 export const treeUniforms = {
   uTime: { value: 0 },
+  uWind: { value: 1 },        // how much the trees move (WIND_GLSL); 0 = still
   uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uSunCol: { value: new THREE.Color(1, 1, 1) },
   uMask: { value: 0 },        // calibration masks (main.js ?mask=sky): leaves drawn pure green
@@ -37,27 +38,63 @@ const STRETCH_GLSL = /* glsl */`
 attribute vec2 aShape;
 float stretchY(float y) { return y < aShape.y ? y * aShape.x : y + aShape.y * (aShape.x - 1.0); }
 `;
-// shadow pass of trunks and crowns: the same stretch (the leaf alpha test is added by three from the leaf material)
+// The breeze: the offset of a vertex of the model (before the stretch), the same function for the leaves, the wood and
+// the shadow pass, so branches stay inside their crown and the shade on the street moves with the leaves. Until
+// 2027-01-02 only the leaves moved, each tree along its own axes, and every shadow stood still.
+// The whole tree bends from 1 m up, mostly downwind (a sea breeze, blowing inland) in gusts that travel along the
+// street, and the branches bob, the more the farther from the trunk. Below 1 m nothing moves: a game's stump matches the
+// trunk that broke off it. A tree that a game draws falling (its mesh's matrix turned) stops in its first 14 degrees, the
+// least it leans when it comes to rest against a wall.
+const WIND_GLSL = /* glsl */`
+uniform float uTime, uWind;
+vec3 windBend(vec3 p) {
+  float h = max(p.y - 1.0, 0.0);
+  if (h <= 0.0 || uWind <= 0.0) return p;
+  const vec2 dir = vec2(0.5, -0.866);
+#ifdef USE_INSTANCING
+  vec2 ip = instanceMatrix[3].xz;
+  float sx = length(instanceMatrix[0].xyz), sy = length(instanceMatrix[1].xyz);
+  vec3 ax = instanceMatrix[0].xyz / sx, az = instanceMatrix[2].xyz / sx;
+  float up = (mat3(modelMatrix) * instanceMatrix[1].xyz).y / sy;
+  float squat = min(1.0, sy / sx);      // a model stretched wide (the low cypresses) would bend as far as a tall tree
+#else
+  vec2 ip = vec2(0.0);
+  vec3 ax = vec3(1.0, 0.0, 0.0), az = vec3(0.0, 0.0, 1.0);
+  float up = 1.0, squat = 1.0;
+#endif
+  float ph = ip.x * 0.05 + ip.y * 0.07;
+  float k = uWind * smoothstep(0.97, 0.998, up) * (0.6 + 0.4 * sin(uTime * 0.45 - dot(ip, dir) * 0.03));
+  float along = sin(uTime * 1.1 + ph) * 0.5 + sin(uTime * 2.3 + ip.x * 0.11) * 0.25;
+  float across = sin(uTime * 0.83 + ph * 1.7) * 0.25;
+  vec2 w = (dir * along + vec2(-dir.y, dir.x) * across) * (0.035 * k * h * squat);
+  p.x += dot(w, ax.xz); p.z += dot(w, az.xz);      // from the street's axes to the tree's own, turned by its seed
+  p.y += sin(uTime * 1.9 + ph + dot(p, vec3(0.9, 0.5, 0.7))) * 0.025 * k * length(p.xz) * min(h, 1.0);
+  return p;
+}
+`;
+// shadow pass of trunks and crowns: the same bend and stretch (the leaf alpha test is added by three from the leaf
+// material)
 function depthMaterial() {
   const m = new THREE.MeshDepthMaterial();
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = STRETCH_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed.y = stretchY(transformed.y);');
+    sh.uniforms.uTime = treeUniforms.uTime; sh.uniforms.uWind = treeUniforms.uWind;
+    sh.vertexShader = STRETCH_GLSL + WIND_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed = windBend(transformed);\n  transformed.y = stretchY(transformed.y);');
   };
-  m.customProgramCacheKey = () => 'treeDepth';
+  m.customProgramCacheKey = () => 'treeDepth3';
   return m;
 }
 
 function barkMaterial(t) {
   const m = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), vertexColors: true, roughness: 0.93 });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uBarkSky = treeUniforms.uBarkSky;
-    sh.vertexShader = STRETCH_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed.y = stretchY(transformed.y);');
+    sh.uniforms.uBarkSky = treeUniforms.uBarkSky; sh.uniforms.uTime = treeUniforms.uTime; sh.uniforms.uWind = treeUniforms.uWind;
+    sh.vertexShader = STRETCH_GLSL + WIND_GLSL + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed = windBend(transformed);\n  transformed.y = stretchY(transformed.y);');
     sh.fragmentShader = 'uniform float uBarkSky;\n' + sh.fragmentShader
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  iblIrradiance *= uBarkSky;');
     wxShader(sh, { porosity: '0.3', exposed: '0.6', vertical: '1.0', gain: '0.5', lampOffset: '0.5' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'bark2';
+  m.customProgramCacheKey = () => 'bark3';
   return m;
 }
 
@@ -108,7 +145,7 @@ function leafMaterial(tex) {
   });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, treeUniforms);
-    sh.vertexShader = 'uniform float uTime;\nuniform float uThin;\nattribute vec3 aCen;\nattribute vec3 aCard;\nattribute float aRnd;\nvarying float vThin;\nvarying vec3 vLeafW;\n' + STRETCH_GLSL + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
+    sh.vertexShader = 'uniform float uThin;\nattribute vec3 aCen;\nattribute vec3 aCard;\nattribute float aRnd;\nvarying float vThin;\nvarying vec3 vLeafW;\n' + STRETCH_GLSL + WIND_GLSL + sh.vertexShader.replace('#include <project_vertex>', /* glsl */`
 vec4 bbWorld = vec4(transformed, 1.0);
 #ifdef USE_INSTANCING
   bbWorld = instanceMatrix * bbWorld;
@@ -139,16 +176,9 @@ gl_Position = projectionMatrix * mvPosition;`).replace('#include <worldpos_verte
 #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
   vec4 worldPosition = bbWorld;   // shadows looked up where the card is drawn
 #endif`).replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
-#ifdef USE_INSTANCING
-  vec2 ip = instanceMatrix[3].xz;
-#else
-  vec2 ip = vec2(0.0);
-#endif
-  float sway = sin(uTime * 1.1 + ip.x * 0.05 + ip.y * 0.07) * 0.5 + sin(uTime * 2.3 + ip.x * 0.11) * 0.25;
-  float hgt = max(position.y - 1.0, 0.0);
   vec3 sw0 = transformed;
-  transformed.x += sway * 0.010 * hgt;
-  transformed.z += sway * 0.008 * hgt;
+  transformed = windBend(transformed);
+  // (and each leaf flutters: less than a texel of the shadow map, so the shadow pass does without)
   transformed += objectNormal * sin(uTime * 3.7 + dot(position, vec3(3.1, 2.3, 1.7))) * 0.025;
   vec3 swayOff = transformed - sw0;
   transformed.y = stretchY(transformed.y);`);
@@ -182,7 +212,7 @@ if (vThin > 0.5 || clearView()) discard;`)
     wxShader(sh, { porosity: '0.12', exposed: '1.0', vertical: '0.4', gain: '0.45', lampOffset: '0.5' });
   };
   m.userData.wx = true;
-  m.customProgramCacheKey = () => 'leaf6';
+  m.customProgramCacheKey = () => 'leaf7';
   return m;
 }
 

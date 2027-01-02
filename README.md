@@ -486,6 +486,19 @@ sitio. Lo que se corrigió al mirar la avinguda de l'Eramprunyà desde un móvil
 - **Los troncos, del derecho** (2027-01-01): los triángulos de troncos y ramas estaban puestos al revés, así que de cada
   tronco se veía la cara de dentro de la pared del fondo, con la luz del lado contrario. Ahora miran todos hacia fuera
   (5.958 triángulos entre las nueve especies y sus tres detalles); mismas instancias, medidas y llamadas de dibujo.
+- **El viento, también en la sombra** (2027-01-02): antes solo se movían las hojas, cada árbol hacia un lado distinto, y
+  su sombra en la calle estaba quieta. Ahora hojas, madera y pasada de sombras usan la misma función (`windBend`, en
+  `WIND_GLSL` de `trees.js`): el árbol se dobla de 1 m para arriba con una brisa de mar que llega a rachas por la calle, y
+  las ramas cabecean más cuanto más lejos del tronco. Por debajo de 1 m no se mueve nada (el tocón que deja un juego casa
+  con el tronco) y un árbol que un juego dibuja cayendo se queda quieto en los primeros 14°. `treeUniforms.uWind` lo sube, lo baja
+  o lo apaga (0). Cuesta 0,1 ms por fotograma o menos, medido alternando los materiales de antes y los de ahora.
+- **Los coches aparcados y el tráfico viajan comprimidos** (2027-01-02): `assets/models/cars.min.glb`, 0,66 MB en vez de 1,73
+  (0,27 por la red en vez de 0,65). Los modelos se abren con `loadGLB` (`src/core/gltf.js`), que lleva el descompresor de
+  meshopt de three; los números que salen son los mismos, en metros. Al rehacer el modelo con `tools/blender/build_cars.py`
+  se comprime con `tools/modelos/comprime.mjs`, de Gava Circuit. `cars.glb`, sin comprimir, se queda donde estaba: lo piden
+  las versiones de Gava Circuit hasta la 0.27 y los navegadores que tengan en caché un módulo de antes, que no llevan
+  descompresor. El código sigue diciendo `cars.glb`, y es `src/world/carScene.js` quien pide el comprimido. Si no se puede
+  abrir (la red, o un navegador sin WebAssembly), los coches salen como cajas de su tamaño y el mapa abre igual.
 
 Coste, con `coste.mjs` en un RTX 3060 Ti a 1280×720 (dibujo + sombras, sin posproceso): los árboles pasan de 1,8 a
 2,1 ms en la vista del móvil y quedan igual o mejor en el pinar (3,2 → 3,3) y el monte (3,3 → 2,0); las mismas

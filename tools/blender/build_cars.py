@@ -2,6 +2,8 @@
 
   blender -b -P tools/blender/build_cars.py -- <out.glb>
 
+The game loads it compressed:  node ../gavacircuit/tools/modelos/comprime.mjs <out.glb> assets/models/cars.min.glb
+
 Five body types, three LODs each. Objects are named  car_<type>_lod<k>  and carry these material
 slots, which the game replaces with its own values (src/world/carMaterials.js):
   paint, glass, trim (black plastic), chrome, tyre, rim, headlight, taillight, plate, plateblue, platetext

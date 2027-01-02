@@ -8,9 +8,9 @@
 </head>
 <body>
 <script type="module">
-// Dev viewer: ?file=assets/models/cars.glb&cam=x,y,z&look=x,y,z&filter=lod0
+// Dev viewer: ?file=assets/models/cars.min.glb&cam=x,y,z&look=x,y,z&filter=lod0
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadGLB } from '/src/core/gltf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { makeCarMaterials } from '../src/world/carMaterials.js';
 const q = new URLSearchParams(location.search);
@@ -33,7 +33,7 @@ const c = (q.get('cam') || '14,5,18').split(',').map(Number), l = (q.get('look')
 cam.position.set(...c); cam.lookAt(...l);
 const mats = makeCarMaterials();
 const palette = [0xf2f2f2, 0x1a1a1c, 0x8a8f96, 0xb3122a, 0x1d3f7a, 0xcfcfd2, 0x3b3f44];
-new GLTFLoader().load('../' + (q.get('file') || 'assets/models/cars.glb'), (g) => {
+loadGLB('../' + (q.get('file') || 'assets/models/cars.min.glb')).then((g) => {
   let k = 0;
   g.scene.traverse((o) => {
     if (!o.isMesh) return;
